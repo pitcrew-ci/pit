@@ -19,6 +19,8 @@
 #   rolls back.
 # - If the process is killed, the clone stays. The command
 #   pit garage pg-template drop removes it (it has the marker pit-clone:).
+# - It needs PostgreSQL 13 or newer to end open sessions at the end. On older
+#   servers it drops the clone without WITH (FORCE).
 import hashlib
 import os
 import re
@@ -35,6 +37,12 @@ def _clone_name(template: str, key: str) -> str:
     if len(template) + len(suffix) > 63:
         template = template[: 63 - len(suffix)]
     return template + suffix
+
+
+def _drop_sql(conn, name: str) -> str:
+    # WITH (FORCE) needs PostgreSQL 13 or newer.
+    version = int(conn.execute("SHOW server_version_num").fetchone()[0])
+    return f'DROP DATABASE IF EXISTS "{name}"' + (" WITH (FORCE)" if version >= 130000 else "")
 
 
 def pytest_configure(config):
@@ -57,7 +65,7 @@ def pytest_configure(config):
         if row is not None:
             if not (row[0] or "").startswith("pit-clone:"):
                 raise RuntimeError(f"database {name} exists and is not a pit clone")
-            conn.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+            conn.execute(_drop_sql(conn, name))
         conn.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template}"')
         conn.execute(f"COMMENT ON DATABASE \"{name}\" IS 'pit-clone:{template}'")
     url = psycopg.conninfo.make_conninfo(admin, dbname=name)
@@ -74,5 +82,5 @@ def pytest_unconfigure(config):
     if not _state:
         return
     with psycopg.connect(_state["admin"], autocommit=True) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{_state["name"]}" WITH (FORCE)')
+        conn.execute(_drop_sql(conn, _state["name"]))
     _state.clear()

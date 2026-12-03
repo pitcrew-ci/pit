@@ -205,6 +205,16 @@ func (s *session) dropDB(ctx context.Context, name string) error {
 	return s.exec(ctx, q)
 }
 
+// cleanup drops a database that is not complete. The context can be
+// cancelled, so the drop uses a new one. It returns err, joined with the error
+// of the drop when the drop fails.
+func (s *session) cleanup(ctx context.Context, name string, err error) error {
+	if derr := s.dropDB(context.WithoutCancel(ctx), name); derr != nil {
+		return errors.Join(err, fmt.Errorf("cleanup failed, the next create replaces the template: %w", derr))
+	}
+	return err
+}
+
 // dropClones drops the databases that carry the clone marker of template.
 func (s *session) dropClones(ctx context.Context, template string, out *Outcome) error {
 	clones, err := s.db.QueryStrings(ctx, clonesQuery, cloneMark+template)
@@ -288,6 +298,7 @@ func (o Ops) Create(ctx context.Context, opt Options, in CreateInput) (out Outco
 			return
 		}
 		if err = s.exec(ctx, `COMMENT ON DATABASE `+quote(t)+` IS '`+buildingMark+`'`); err != nil {
+			err = s.cleanup(ctx, t, err)
 			return
 		}
 	} else {
@@ -297,7 +308,7 @@ func (o Ops) Create(ctx context.Context, opt Options, in CreateInput) (out Outco
 		// Not complete until the migration ends. A later create drops a
 		// database with this marker and makes it again.
 		if err = s.exec(ctx, `COMMENT ON DATABASE `+quote(t)+` IS '`+buildingMark+`'`); err != nil {
-			_ = s.dropDB(context.WithoutCancel(ctx), t)
+			err = s.cleanup(ctx, t, err)
 			return
 		}
 		env := []string{"PGDATABASE=" + t}
@@ -319,11 +330,7 @@ func (o Ops) Create(ctx context.Context, opt Options, in CreateInput) (out Outco
 			env = append(env, "DATABASE_URL="+u)
 		}
 		if rerr := o.RunCmd(ctx, in.Migrate, env); rerr != nil {
-			err = fmt.Errorf("migration command failed: %w", rerr)
-			// The context can be cancelled: the cleanup uses a new one.
-			if derr := s.dropDB(context.WithoutCancel(ctx), t); derr != nil {
-				err = errors.Join(err, fmt.Errorf("cleanup failed, the next create replaces the template: %w", derr))
-			}
+			err = s.cleanup(ctx, t, fmt.Errorf("migration command failed: %w", rerr))
 			return
 		}
 	}

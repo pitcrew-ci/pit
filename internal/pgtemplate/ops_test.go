@@ -441,3 +441,37 @@ func TestParallelCreateAndClone(t *testing.T) {
 		t.Errorf("template created %d times", n)
 	}
 }
+
+func TestCreateCommentFailsCleansUp(t *testing.T) {
+	for _, in := range []CreateInput{{Migrate: "x"}, {Source: "app"}} {
+		f := newFake("170002")
+		f.failNext("COMMENT ON DATABASE", errors.New("comment failed"))
+		o, _ := f.ops()
+		_, err := o.Create(bg, opt("auto", "no"), in)
+		if err == nil || !strings.Contains(err.Error(), "comment failed") {
+			t.Fatalf("%+v: %v", in, err)
+		}
+		if _, ok := f.comments["tpl"]; ok {
+			t.Errorf("%+v: the new database stays", in)
+		}
+		// the drop fails too: both errors show, and the marker allows recovery
+		f2 := newFake("170002")
+		f2.failNext("COMMENT ON DATABASE", errors.New("comment failed"))
+		f2.failNext("DROP DATABASE", errors.New("drop failed"))
+		o2, _ := f2.ops()
+		_, err = o2.Create(bg, opt("auto", "no"), in)
+		if err == nil || !strings.Contains(err.Error(), "comment failed") || !strings.Contains(err.Error(), "drop failed") {
+			t.Errorf("%+v: both errors must show: %v", in, err)
+		}
+	}
+}
+
+func TestDropDBVersion(t *testing.T) {
+	for v, want := range map[int]string{120000: `DROP DATABASE "x"`, 129999: `DROP DATABASE "x"`, 130000: `DROP DATABASE "x" WITH (FORCE)`, 180001: `DROP DATABASE "x" WITH (FORCE)`} {
+		f := newFake("170002")
+		s := &session{db: f, version: v}
+		if err := s.dropDB(bg, "x"); err != nil || f.execs[0] != want {
+			t.Errorf("%d: %q %v", v, f.execs, err)
+		}
+	}
+}

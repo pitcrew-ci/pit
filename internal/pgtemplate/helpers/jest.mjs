@@ -16,6 +16,10 @@
 //   connect at import time. A lazy pool is correct.
 // - If a test process is killed, the clone stays. The command
 //   pit garage pg-template drop removes it (it has the marker pit-clone:).
+//   The name has the process id and the start time, so a leftover clone never
+//   blocks the next run.
+// - It needs PostgreSQL 13 or newer to end open sessions at the end. On older
+//   servers it drops the clone without WITH (FORCE).
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import pg from 'pg';
@@ -48,12 +52,19 @@ async function withAdmin(fn) {
 
 const testPath = expect.getState().testPath || '';
 const key = path.relative(process.cwd(), testPath).split(path.sep).join('/');
-const name = cloneName(template, key);
+// The process id and the time make the name unique for each run.
+const name = cloneName(template, `${key}:${process.pid}:${Date.now()}`);
 
 const url = new URL(admin);
 url.pathname = '/' + name;
 process.env.PIT_PG_ADMIN_URL = admin;
 process.env.DATABASE_URL = url.toString();
+
+// WITH (FORCE) needs PostgreSQL 13 or newer.
+async function dropSql(c) {
+  const v = Number((await c.query('SHOW server_version_num')).rows[0].server_version_num);
+  return `DROP DATABASE IF EXISTS "${name}"` + (v >= 130000 ? ' WITH (FORCE)' : '');
+}
 
 beforeAll(async () => {
   await withAdmin(async (c) => {
@@ -62,7 +73,7 @@ beforeAll(async () => {
       if (!String(r.rows[0].c || '').startsWith('pit-clone:')) {
         throw new Error(`database ${name} exists and is not a pit clone`);
       }
-      await c.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+      await c.query(await dropSql(c));
     }
     await c.query(`CREATE DATABASE "${name}" TEMPLATE "${template}"`);
     await c.query(`COMMENT ON DATABASE "${name}" IS 'pit-clone:${template}'`);
@@ -70,5 +81,5 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await withAdmin((c) => c.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`));
+  await withAdmin(async (c) => c.query(await dropSql(c)));
 });

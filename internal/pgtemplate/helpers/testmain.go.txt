@@ -12,6 +12,10 @@
 //     when the test connects, not at the initialization of a package variable.
 //   - If the test process is killed, the clone stays. The command
 //     pit garage pg-template drop removes it (it has the marker pit-clone:).
+//     The name has the process id and the start time, so a leftover clone never
+//     blocks the next run.
+//   - It needs PostgreSQL 13 or newer to end open sessions at the end. On older
+//     servers it drops the clone without WITH (FORCE).
 package yourpkg_test
 
 import (
@@ -23,8 +27,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -79,6 +85,17 @@ func adminQuery(ctx context.Context, admin, sql string, args ...any) (string, bo
 	return *c, true, nil
 }
 
+// dropSQL returns the DROP statement. WITH (FORCE) needs PostgreSQL 13 or newer.
+func dropSQL(ctx context.Context, admin, name string) string {
+	q := fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, name)
+	if v, ok, err := adminQuery(ctx, admin, `SHOW server_version_num`); err == nil && ok {
+		if n, err := strconv.Atoi(v); err == nil && n >= 130000 {
+			q += " WITH (FORCE)"
+		}
+	}
+	return q
+}
+
 func adminExec(ctx context.Context, admin, sql string) error {
 	conn, err := pgx.Connect(ctx, admin)
 	if err != nil {
@@ -109,7 +126,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	name := cloneName(template, key)
+	name := cloneName(template, fmt.Sprintf("%s:%d:%d", key, os.Getpid(), time.Now().UnixNano()))
 	comment, exists, err := adminQuery(ctx, admin, `SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = $1`, name)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "clone failed:", err)
@@ -120,7 +137,7 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "database %s exists and is not a pit clone\n", name)
 			os.Exit(1)
 		}
-		_ = adminExec(ctx, admin, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name))
+		_ = adminExec(ctx, admin, dropSQL(ctx, admin, name))
 	}
 	if err := adminExec(ctx, admin, fmt.Sprintf(`CREATE DATABASE "%s" TEMPLATE "%s"`, name, template)); err != nil {
 		fmt.Fprintln(os.Stderr, "clone failed:", err)
@@ -136,6 +153,6 @@ func TestMain(m *testing.M) {
 	os.Setenv("PIT_PG_ADMIN_URL", admin)
 	os.Setenv("DATABASE_URL", u.String())
 	code := m.Run()
-	_ = adminExec(ctx, admin, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name))
+	_ = adminExec(ctx, admin, dropSQL(ctx, admin, name))
 	os.Exit(code)
 }

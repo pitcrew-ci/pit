@@ -14,7 +14,7 @@ func TestHelpersEmbedded(t *testing.T) {
 		if err != nil || s == "" {
 			t.Fatalf("%s: %v", n, err)
 		}
-		for _, want := range []string{"PIT_PG_TEMPLATE", "TEMPLATE", "DROP DATABASE", "SPDX-License-Identifier", "For CI only", "pit-clone:", "WITH (FORCE)"} {
+		for _, want := range []string{"PIT_PG_TEMPLATE", "TEMPLATE", "DROP DATABASE", "SPDX-License-Identifier", "For CI only", "pit-clone:", "WITH (FORCE)", "130000"} {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s: missing %q", n, want)
 			}
