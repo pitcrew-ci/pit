@@ -112,21 +112,51 @@ func TestDoctorChecks(t *testing.T) {
 	}
 }
 
-func TestRunWithoutBash(t *testing.T) {
+func TestRunWithoutShell(t *testing.T) {
 	t.Setenv("PIT_DIR", t.TempDir())
-	old := lookPath
+	oldSh, oldLook := binSh, lookPath
+	binSh = filepath.Join(t.TempDir(), "missing-sh")
 	lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
-	defer func() { lookPath = old }()
+	defer func() { binSh, lookPath = oldSh, oldLook }()
 	_, err := Run(context.Background(), ci.Context{}, "probe.sh", nil)
-	if !errors.Is(err, ErrNoBash) || !strings.Contains(err.Error(), "apk add bash") {
+	if !errors.Is(err, ErrNoShell) || !strings.Contains(err.Error(), "POSIX sh") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRunFallsBackToBash(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	oldSh, oldLook := binSh, lookPath
+	binSh = filepath.Join(t.TempDir(), "missing-sh")
+	lookPath = func(string) (string, error) { return bash, nil }
+	defer func() { binSh, lookPath = oldSh, oldLook }()
+	got, err := shell()
+	if err != nil || got != bash {
+		t.Fatalf("got %q %v", got, err)
+	}
+}
+
+func TestShellPrefersBinSh(t *testing.T) {
+	oldSh, oldLook := binSh, lookPath
+	f := filepath.Join(t.TempDir(), "sh")
+	if err := os.WriteFile(f, []byte("x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binSh = f
+	lookPath = func(string) (string, error) { return "/never/used/bash", nil }
+	defer func() { binSh, lookPath = oldSh, oldLook }()
+	if got, err := shell(); err != nil || got != f {
+		t.Fatalf("got %q %v", got, err)
 	}
 }
 
 func TestRunFindsJSON(t *testing.T) {
 	t.Setenv("PIT_DIR", t.TempDir())
 	script := filepath.Join(t.TempDir(), "probe.sh")
-	body := "#!/bin/bash\nout=\"$2\"\ncp " + filepath.Join("testdata", "probe-clean.json") + " \"$out/runner-probe-x.json\"\n"
+	body := "#!/bin/sh\nout=\"$2\"\ncp " + filepath.Join("testdata", "probe-clean.json") + " \"$out/runner-probe-x.json\"\n"
 	abs, _ := filepath.Abs(filepath.Join("testdata", "probe-clean.json"))
 	body = strings.Replace(body, filepath.Join("testdata", "probe-clean.json"), abs, 1)
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
@@ -157,7 +187,7 @@ func TestRunStoresOnlySanitizedProbe(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "probe.sh")
 	// The fake probe writes a JSON file and a Markdown file like the real
 	// probe. It records the value of GITHUB_STEP_SUMMARY that it sees.
-	body := "#!/bin/bash\nout=\"$2\"\ncat > \"$out/runner-probe-pit.json\" <<'EOT'\n" + rawProbe + "\nEOT\n" +
+	body := "#!/bin/sh\nout=\"$2\"\ncat > \"$out/runner-probe-pit.json\" <<'EOT'\n" + rawProbe + "\nEOT\n" +
 		"echo \"hostbox-42 alice /home/alice\" > \"$out/runner-probe-pit.md\"\n" +
 		"echo \"summary=[$GITHUB_STEP_SUMMARY] output=[$GITHUB_OUTPUT]\" > \"$SEEN_FILE\"\n"
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {

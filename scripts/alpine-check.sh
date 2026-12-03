@@ -77,14 +77,18 @@ check_mode count "errno 22"
 check_mode skip ok
 
 echo "== telemetry without bash"
+# The probe runs with /bin/sh (busybox ash). It needs no bash. The pinned
+# probe tag decides whether the probe itself runs under ash. A probe older
+# than the POSIX sh port needs bash. The check here is that pit does not ask
+# for bash, and that it uses /bin/sh.
 if command -v bash > /dev/null 2>&1; then
   echo "bash is present: skip this check"
 else
   out=$("$pit" telemetry 2>&1 || true)
   echo "$out"
   case "$out" in
-    *"apk add bash"*) ;;
-    *) fail "telemetry without bash: the message does not give the apk hint" ;;
+    *"needs bash"* | *"apk add bash"*) fail "telemetry without bash: pit still asks for bash" ;;
+    *'executable file not found'*) fail "telemetry without bash: pit did not find a shell" ;;
   esac
 fi
 
