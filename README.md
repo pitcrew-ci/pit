@@ -140,6 +140,43 @@ of `pit sectors` gives 2, so a command can also give 2. A failure of the
 sampling or of the results file does not change the exit code. `pit` does
 not record the arguments or the environment of the command.
 
+### pit laps
+
+Reads the step spans of many runs and calculates p50 and p95 for each step.
+It marks the steps of the recent run that are slower than the baseline. A
+regression needs three conditions: the ratio to the baseline (`--threshold`,
+20 percent), the smallest time difference (`--min-delta`, 1 s), and the
+smallest baseline size (`--min-runs`, 5 runs).
+
+Local example, with results files in a folder:
+
+```sh
+pit laps --from ./results --min-runs 3
+```
+
+Workflow example. The earlier runs upload their results. The last step of the
+job compares this job with the history of the `main` branch:
+
+```yaml
+permissions:
+  actions: read
+steps:
+  # ... the steps of the job, then the upload of the results ...
+  - run: pit laps --github --current --branch main --fail-on-regression
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+```
+
+The command writes a Markdown table to the job summary. Exit codes: 0 for no
+regression, or for regressions without `--fail-on-regression`; 1 for a
+regression with the flag, for no readable input, or for an API failure; 2 for
+a usage error. The token goes only to the GitHub API host. With `--fail-on-regression` and no
+`--branch`, pit uses the default branch of the repository. Without a branch
+filter, the runs of pull requests are in the baseline. The runs are
+filtered by the event `push` by default; change it with `--event`. The default artifact
+prefix is `pitcrew-results-`. Set `--artifact-prefix` when the action has
+another `results-name`.
+
 ## Results file and OTLP settings
 
 pit appends results to `results.otlp.jsonl` in the results folder. The

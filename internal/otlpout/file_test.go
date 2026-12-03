@@ -3,6 +3,7 @@
 package otlpout
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,5 +122,18 @@ func TestReadSkipsBadLines(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("len(got) = %d, want 2", len(got))
+	}
+}
+
+func TestReadFileMax(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "r.otlp.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Repeat("x", 100)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadFileMax(p, 50); !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, skipped, err := ReadFileMax(p, 200); err != nil || skipped != 1 {
+		t.Fatalf("skipped %d, err %v", skipped, err)
 	}
 }

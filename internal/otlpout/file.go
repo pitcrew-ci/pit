@@ -77,6 +77,19 @@ func Append(path string, b Batch) error {
 
 // ReadFile parses an OTLP JSON lines file and returns batches plus the count of skipped bad lines.
 func ReadFile(path string) ([]Batch, int, error) {
+	return readFile(path, 0)
+}
+
+// ErrLineTooLong means that a line of the file is longer than the limit.
+var ErrLineTooLong = errors.New("line is too long")
+
+// ReadFileMax is like ReadFile, but a line longer than maxLine bytes gives the
+// error ErrLineTooLong. The file is then not read further.
+func ReadFileMax(path string, maxLine int) ([]Batch, int, error) {
+	return readFile(path, maxLine)
+}
+
+func readFile(path string, maxLine int) ([]Batch, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, 0, err
@@ -84,11 +97,23 @@ func ReadFile(path string) ([]Batch, int, error) {
 	defer f.Close()
 
 	reader := bufio.NewReader(f)
+	if maxLine > 0 {
+		reader = bufio.NewReaderSize(f, maxLine+1)
+	}
 	var batches []Batch
 	var skipped int
 
 	for {
-		line, readErr := reader.ReadBytes('\n')
+		var line []byte
+		var readErr error
+		if maxLine > 0 {
+			line, readErr = reader.ReadSlice('\n')
+			if errors.Is(readErr, bufio.ErrBufferFull) {
+				return batches, skipped, ErrLineTooLong
+			}
+		} else {
+			line, readErr = reader.ReadBytes('\n')
+		}
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) > 0 {
 			parsed, ok := parseJSONLine(trimmed)

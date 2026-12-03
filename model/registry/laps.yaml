@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+
+groups:
+  - id: registry.pitcrew.laps
+    type: attribute_group
+    display_name: Pitcrew Laps Attributes
+    brief: Attributes for pit laps results.
+    attributes:
+      - id: pitcrew.laps.step
+        type: string
+        stability: development
+        brief: Label of the step that pit laps compared.
+        examples: ["test"]
+      - id: pitcrew.laps.verdict
+        type:
+          members:
+            - id: ok
+              value: ok
+              brief: The recent value is inside the threshold.
+              stability: development
+            - id: regression
+              value: regression
+              brief: The recent value is slower than the baseline.
+              stability: development
+            - id: improvement
+              value: improvement
+              brief: The recent value is faster than the baseline.
+              stability: development
+            - id: few_runs
+              value: few_runs
+              brief: The baseline has too few runs for a verdict.
+              stability: development
+            - id: no_recent
+              value: no_recent
+              brief: The step has no value in the recent runs.
+              stability: development
+        stability: development
+        brief: Verdict of pit laps for one step.
+        examples: ["regression"]
+      - id: pitcrew.laps.stat
+        type:
+          members:
+            - id: p50
+              value: p50
+              brief: Median.
+              stability: development
+            - id: p95
+              value: p95
+              brief: 95th percentile.
+              stability: development
+        stability: development
+        brief: Statistic that pit laps used for the comparison.
+        examples: ["p50"]
+      - id: pitcrew.laps.baseline.count
+        type: int
+        stability: development
+        brief: Count of baseline runs that have a value for the step.
+        examples: [30]
+      - id: pitcrew.laps.baseline.p50
+        type: double
+        stability: development
+        brief: Median duration of the step in the baseline runs, in seconds.
+        examples: [10.2]
+      - id: pitcrew.laps.baseline.p95
+        type: double
+        stability: development
+        brief: 95th percentile duration of the step in the baseline runs, in seconds.
+        examples: [12.8]
+      - id: pitcrew.laps.recent.count
+        type: int
+        stability: development
+        brief: Count of recent runs that have a value for the step.
+        examples: [1]
+      - id: pitcrew.laps.recent.duration
+        type: double
+        stability: development
+        brief: Duration of the step in the recent runs, in seconds.
+        examples: [13.1]
+      - id: pitcrew.laps.ratio
+        type: double
+        stability: development
+        brief: Recent duration divided by the baseline duration.
+        examples: [1.3]
+
+  - id: event.pitcrew.laps.verdict.event
+    type: event
+    name: pitcrew.laps.verdict
+    stability: development
+    brief: Records a regression or an improvement that pit laps found for one step.
+    attributes:
+      - ref: pitcrew.laps.step
+        requirement_level: required
+      - ref: pitcrew.laps.verdict
+        requirement_level: required
+      - ref: pitcrew.laps.stat
+        requirement_level: required
+      - ref: pitcrew.laps.baseline.count
+        requirement_level: required
+      - ref: pitcrew.laps.baseline.p50
+        requirement_level: required
+      - ref: pitcrew.laps.baseline.p95
+        requirement_level: required
+      - ref: pitcrew.laps.recent.count
+        requirement_level: required
+      - ref: pitcrew.laps.recent.duration
+        requirement_level: required
+      - ref: pitcrew.laps.ratio
+        requirement_level: required

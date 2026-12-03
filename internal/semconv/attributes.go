@@ -7,6 +7,24 @@ package semconv
 const (
 	// Name of the diagnostic check.
 	PitcrewDoctorCheck = "pitcrew.doctor.check"
+	// Count of baseline runs that have a value for the step.
+	PitcrewLapsBaselineCount = "pitcrew.laps.baseline.count"
+	// Median duration of the step in the baseline runs, in seconds.
+	PitcrewLapsBaselineP50 = "pitcrew.laps.baseline.p50"
+	// 95th percentile duration of the step in the baseline runs, in seconds.
+	PitcrewLapsBaselineP95 = "pitcrew.laps.baseline.p95"
+	// Recent duration divided by the baseline duration.
+	PitcrewLapsRatio = "pitcrew.laps.ratio"
+	// Count of recent runs that have a value for the step.
+	PitcrewLapsRecentCount = "pitcrew.laps.recent.count"
+	// Duration of the step in the recent runs, in seconds.
+	PitcrewLapsRecentDuration = "pitcrew.laps.recent.duration"
+	// Statistic that pit laps used for the comparison.
+	PitcrewLapsStat = "pitcrew.laps.stat"
+	// Label of the step that pit laps compared.
+	PitcrewLapsStep = "pitcrew.laps.step"
+	// Verdict of pit laps for one step.
+	PitcrewLapsVerdict = "pitcrew.laps.verdict"
 	// Intercepted sync call kind.
 	PitcrewNosyncKind = "pitcrew.nosync.kind"
 	// Operating mode of libnosync.
@@ -71,6 +89,8 @@ const (
 const (
 	// Records a finding from a telemetry doctor check.
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
+	// Records a regression or an improvement that pit laps found for one step.
+	PitcrewLapsVerdictEvent = "pitcrew.laps.verdict"
 	// Records what skip mode saves at most, from the calls that count mode measured.
 	PitcrewNosyncVerdict = "pitcrew.nosync.verdict"
 	// Records that the command of a step did not start. The body holds a short reason.
