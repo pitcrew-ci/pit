@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -42,10 +43,15 @@ func applyNosync(ctx context.Context, c ci.Context, o Options, fsRoot string, ou
 			preload = path + " " + old
 		}
 	}
-	// NOSYNC_DIR must be an absolute path: a job can run its processes in any folder.
+	// This value is the same as ci.NosyncDir without the variable NOSYNC_DIR:
+	// the exported value replaces an old NOSYNC_DIR. It is an absolute path,
+	// because a job can run its processes in any folder.
 	dir := filepath.Join(ci.ResultsDir(c, os.Getenv), "nosync")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Result{"nosync", "failed", err.Error()}
+	}
+	if !c.InActions {
+		clearOldRecords(dir)
 	}
 	vars := [][2]string{{"LD_PRELOAD", preload}, {"NOSYNC_MODE", o.Nosync}, {"NOSYNC_DIR", dir}}
 	if c.InActions && c.EnvFile != "" {
@@ -66,6 +72,25 @@ func applyNosync(ctx context.Context, c ci.Context, o Options, fsRoot string, ou
 	}
 	return Result{"nosync", "applied", "mode " + o.Nosync + ", " + file + " (export lines printed)"}
 }
+
+// clearOldRecords removes the record files and the .last-convert file of an
+// earlier undercut call, so that pit summary shows only the new call. It
+// removes only the files that pit and libnosync create. It keeps all other files.
+func clearOldRecords(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if e.Type().IsRegular() && (n == ".last-convert" || recName.MatchString(n)) {
+			os.Remove(filepath.Join(dir, n))
+		}
+	}
+}
+
+// recName matches the name of a libnosync record file: PID-number.rec.
+var recName = regexp.MustCompile(`^[0-9]+-[0-9]+\.rec$`)
 
 // hasField reports whether the LD_PRELOAD value already holds path.
 func hasField(value, path string) bool {

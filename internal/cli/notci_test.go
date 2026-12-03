@@ -148,3 +148,37 @@ func TestExportedNosyncDirIsReadBySummary(t *testing.T) {
 		t.Fatalf("no sync table:\n%s", md)
 	}
 }
+
+// A revert call must not hide the apply rows.
+func TestRevertKeepsApplyRows(t *testing.T) {
+	notCI(t)
+	fakeRelease(t)
+	runUndercut(t)
+	if _, err := undercut.Revert(context.Background(), ci.Detect(os.Getenv), "test", undercut.OSExec{}); err != nil {
+		t.Fatal(err)
+	}
+	md := summaryOut(t)
+	if !strings.Contains(md, "| nosync |") {
+		t.Fatalf("apply row is gone:\n%s", md)
+	}
+}
+
+// Records of an earlier call, not converted, must not reach the new data.
+func TestTwoUndercutCallsOneSummary(t *testing.T) {
+	home := notCI(t)
+	fakeRelease(t)
+	runUndercut(t)
+	dir := filepath.Join(home, ".local", "state", "pitcrew", "nosync")
+	old := []byte("nosync-record 1\npid 5\nmode count\ncomm old\nfsync 0000000001 0000000001000000\n")
+	os.WriteFile(filepath.Join(dir, "5-111.rec"), old, 0o600)
+	os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("x"), 0o600)
+	runUndercut(t)
+	os.WriteFile(filepath.Join(dir, "6-222.rec"), []byte(strings.Replace(string(old), "comm old", "comm new", 1)), 0o600)
+	md := summaryOut(t)
+	if strings.Contains(md, "| old |") || !strings.Contains(md, "| new |") {
+		t.Fatalf("wrong sync data:\n%s", md)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "keep.txt")); err != nil {
+		t.Fatal("pit removed a file that it did not create")
+	}
+}

@@ -48,6 +48,10 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   latest call, and only the sync data from after that call. In GitHub
   Actions, one job has one results folder, so there is no run id and
   `pit summary` shows all rows.
+  A relative `NOSYNC_DIR` that you set yourself is resolved against the folder of
+  the process that reads it, so use an absolute path. A new `pit undercut` call
+  outside GitHub Actions removes the old record files (`PID-number.rec`) and
+  `.last-convert` in its nosync folder. `pit undercut --revert` writes no run id.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
 - `--check-bin NAME` (repeat for more). Warns when the program is a static

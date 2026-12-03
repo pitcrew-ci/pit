@@ -82,19 +82,28 @@ func ResultsDir(c Context, getenv func(string) string) string {
 
 // AbsPath makes a folder path absolute. It expands a leading "~" with HOME,
 // because a shell does not expand "~" inside quotes or inside a variable value.
-// A path that stays relative becomes relative to the current folder at this
+// The form ~user and an empty path stay as they are. A path that stays relative becomes relative to the current folder at this
 // time. A relative path is not safe for NOSYNC_DIR, because each child process
 // can run in another folder.
 func AbsPath(p string, getenv func(string) string) string {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
+	if p == "" {
+		return ""
+	}
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home := getenv("HOME")
 		if home == "" {
 			home, _ = os.UserHomeDir()
 		}
+		if home == "" {
+			return p
+		}
 		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	if strings.HasPrefix(p, "~") {
+		return p // the form ~user is not expanded
 	}
 	if !filepath.IsAbs(p) {
 		if abs, err := filepath.Abs(p); err == nil {

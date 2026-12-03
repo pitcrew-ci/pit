@@ -45,7 +45,7 @@ func latestUndercutRun(bs []otlpout.Batch) (uint64, string) {
 			if l.EventName != semconv.PitcrewUndercutEvent {
 				continue
 			}
-			if id := strAttr(l.Attributes, semconv.PitcrewUndercutRun); id != "" && l.TimeUnixNano >= cutoff {
+			if id := strAttr(l.Attributes, semconv.PitcrewUndercutRun); id != "" {
 				cutoff, run = l.TimeUnixNano, id
 			}
 		}

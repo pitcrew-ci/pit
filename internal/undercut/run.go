@@ -122,7 +122,8 @@ func record(c ci.Context, o Options, results []Result) error {
 	// lets pit summary show only the latest call. In GitHub Actions, one job
 	// has one results folder, so the records have no run id.
 	run := ""
-	if !c.InActions {
+	// A revert call has no profile and no run id: it must not hide the apply call.
+	if !c.InActions && o.Profile != "" {
 		run = strconv.FormatUint(now, 10)
 	}
 	for _, r := range results {
