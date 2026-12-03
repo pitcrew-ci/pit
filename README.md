@@ -87,7 +87,7 @@ pit makes each missing `--tmpfs` directory as the calling user. When the user ha
 
 ### pit telemetry
 
-Runs the runner probe and records the runner facts. Then it checks the facts for known slow settings.
+Runs the runner probe and records the runner facts. Then it checks the facts for known slow settings. Requires: a POSIX sh. pit runs the probe with `/bin/sh`, and with bash only when `/bin/sh` is missing.
 
 ```sh
 pit telemetry --net --budget 120
