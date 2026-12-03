@@ -236,3 +236,59 @@ func TestTelemetryFailureIsRecorded(t *testing.T) {
 		t.Fatal("--strict must exit 1")
 	}
 }
+
+func TestSummaryVerdictInCountMode(t *testing.T) {
+	dir := t.TempDir()
+	getenv := func(k string) string {
+		if k == "PIT_DIR" {
+			return dir
+		}
+		return ""
+	}
+	nd := filepath.Join(dir, "nosync")
+	if err := os.MkdirAll(nd, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	rec := "nosync-record 1\npid 100\nmode count\ncomm dpkg\nfsync 0000000004 0000002000000000\n"
+	if err := os.WriteFile(filepath.Join(nd, "dpkg-1.rec"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runSummary(ci.Context{}, "test", getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "fsync skip saves at most 2.00 s.") {
+		t.Fatalf("verdict missing:\n%s", out.String())
+	}
+	bs, _, _ := otlpout.ReadFile(filepath.Join(dir, "results.otlp.jsonl"))
+	var found bool
+	for _, b := range bs {
+		for _, l := range b.Logs {
+			if l.EventName == "pitcrew.nosync.verdict" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("verdict log record not in the results file")
+	}
+	// A second summary keeps the line and adds no new record.
+	out.Reset()
+	if err := runSummary(ci.Context{}, "test", getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "at most 2.00 s.") {
+		t.Fatalf("second summary lost the verdict:\n%s", out.String())
+	}
+}
+
+func TestSummaryNoVerdictInSkipMode(t *testing.T) {
+	c, getenv, _ := setupResults(t)
+	var out bytes.Buffer
+	if err := runSummary(c, "test", getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "fsync skip saves") {
+		t.Fatalf("verdict in skip mode:\n%s", out.String())
+	}
+}

@@ -31,12 +31,42 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 - `--nosync skip|count|off`. Downloads libnosync and sets `LD_PRELOAD`,
   `NOSYNC_MODE` and `NOSYNC_DIR`. In GitHub Actions, pit writes them to
   `GITHUB_ENV`. Elsewhere, pit prints `export` lines for the shell.
+  In the mode `count`, `pit summary` adds the line "fsync skip saves at most N s."
+  It is the counted calls times the measured time of one call. It is also
+  recorded as the event `pitcrew.nosync.verdict` with the attribute
+  `pitcrew.nosync.saving_max`. Under 1 s, the line advises to leave nosync off.
+  libnosync does not time the writes of files that are open with `O_SYNC` or `O_DSYNC`. When the job opens such files, the line says that the limit is unknown and gives no advice.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
 - `--check-bin NAME` (repeat for more). Warns when the program is a static
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
 - `--allow-fork` keeps `fast` for pull requests from forks.
 - `--strict` exits with 1 when an action fails, or when an action that you asked for is skipped. The static-binary warning never fails a strict run.
+- `--allow-persistent` allows host changes on a persistent runner (see below).
+- `--revert` undoes the host changes that pit recorded. It is safe to run it more than once. It does not combine with `--tmpfs`, `--hygiene` or `--allow-persistent`.
+
+Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a usage error.
+
+#### Persistent runners
+
+Host changes (`--tmpfs` mounts, `--hygiene` stop and mask of units) stay after the job. On a runner that lives after the job, they change all later jobs.
+pit treats a runner as persistent when it is not in GitHub Actions, or when `RUNNER_ENVIRONMENT` is not `github-hosted`. When the variable is unset, pit also treats the runner as persistent.
+
+On a persistent runner and without `--allow-persistent`:
+
+- pit skips `--tmpfs` and `--hygiene` and records a skipped action with the reason.
+- pit uses the `--nosync` mode `count` in place of `skip`. A crash with skip mode can leave a bad local cache. The nosync library changes only the environment of the job, so it stays on.
+
+pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it.
+
+Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. It does not combine with other options. Revert undoes only what pit can have made:
+
+- A unit must be in the list of `--hygiene`.
+- A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
+- pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
+- pit drops an entry that fails these checks. A failed command stays in the manifest for the next run.
+
+pit does not remove a directory that `mkdir -p` made. On a runner that ends with the job (for example an ARC pod), use `--ephemeral` or `PIT_RUNNER_EPHEMERAL=1` in place of `--allow-persistent`.
 
 ### pit telemetry
 

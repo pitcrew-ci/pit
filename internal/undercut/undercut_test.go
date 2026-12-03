@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
+	"github.com/pitcrew-ci/pit/internal/fetch"
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 )
 
@@ -26,10 +27,17 @@ type fakeExec struct {
 	calls    []string
 	failSudo bool
 	active   map[string]bool
+	failPref []string // a command that starts with one of these fails
 }
 
 func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
-	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	line := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	for _, p := range f.failPref {
+		if strings.HasPrefix(line, p) {
+			return errors.New("failed: " + p)
+		}
+	}
 	if name == "sudo" && f.failSudo {
 		return errors.New("sudo: a password is required")
 	}
@@ -51,21 +59,21 @@ func setup(t *testing.T, tamper bool) (results string) {
 	if tamper {
 		hexSum = strings.Repeat("0", 64)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "SHA256SUMS") {
-			for _, libc := range []string{"glibc", "musl"} {
-				for _, m := range []string{"x86_64", "aarch64"} {
-					fmt.Fprintf(w, "%s  libnosync-%s-%s.so\n", hexSum, libc, m)
-				}
-			}
-			return
+	pins := map[string]string{}
+	for _, libc := range []string{"glibc", "musl"} {
+		for _, m := range []string{"x86_64", "aarch64"} {
+			pins[fetch.Key(fetch.Tool{Repo: "libnosync", Tag: fetch.LibnosyncTag, File: fmt.Sprintf("libnosync-%s-%s.so", libc, m)})] = hexSum
 		}
+	}
+	t.Cleanup(fetch.SetPinnedForTest(pins))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("PIT_RELEASE_BASE", srv.URL)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	results = t.TempDir()
 	t.Setenv("PIT_DIR", results)
 	return results
@@ -238,7 +246,7 @@ func TestTmpfsNeedsSize(t *testing.T) {
 func TestNoSudoSkips(t *testing.T) {
 	setup(t, false)
 	x := &fakeExec{failSudo: true, active: map[string]bool{"man-db.timer": true}}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
@@ -251,16 +259,16 @@ func TestNoSudoSkips(t *testing.T) {
 func TestTmpfsAndHygieneCommands(t *testing.T) {
 	setup(t, false)
 	x := &fakeExec{active: map[string]bool{"man-db.timer": true}}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	all := strings.Join(x.calls, "\n")
 	for _, want := range []string{
-		"sudo -n mkdir -p /x",
-		"sudo -n mount -t tmpfs -o size=64m,mode=1777 tmpfs /x",
-		"sudo -n systemctl stop man-db.timer",
-		"sudo -n systemctl mask man-db.timer",
+		"sudo -n mkdir -p -- /x",
+		"sudo -n mount -t tmpfs -o size=64m,mode=1777 pit-undercut /x",
+		"sudo -n systemctl stop -- man-db.timer",
+		"sudo -n systemctl mask --runtime -- man-db.timer",
 	} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("missing call %q in:\n%s", want, all)
@@ -271,7 +279,7 @@ func TestTmpfsAndHygieneCommands(t *testing.T) {
 func TestStrict(t *testing.T) {
 	setup(t, false)
 	x := &fakeExec{failSudo: true}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatalf("no strict: %v", err)
 	}
@@ -320,7 +328,7 @@ func TestStaticCheck(t *testing.T) {
 func TestResultsLogged(t *testing.T) {
 	results := setup(t, false)
 	x := &fakeExec{failSudo: true}
-	o := Options{Profile: "fast", Nosync: "skip", Tmpfs: []TmpfsSpec{{"/x", 64}}}
+	o := Options{Profile: "fast", Nosync: "skip", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)

@@ -166,6 +166,10 @@ func cgroup(in map[string]any, f func(string) string) any {
 var wellKnownMounts = map[string]bool{"/": true, "/tmp": true, "/var/lib/docker": true, "/mnt": true}
 
 func mountLabel(path string) string {
+	// A label from an earlier Sanitize call stays as it is.
+	if path == "workspace" || path == "runner_temp" || path == "other" {
+		return path
+	}
 	if wellKnownMounts[path] {
 		return path
 	}
@@ -208,6 +212,10 @@ func disk(in map[string]any, f func(string) string) any {
 	for _, m := range objects(in["filesystems"]) {
 		e := pick(m, "fstype", "size_mb", "used_mb", "avail_mb", "used_pct")
 		p, _ := m["path"].(string)
+		if p == "" {
+			// A snapshot that Sanitize wrote already has the label only.
+			p, _ = m["mount"].(string)
+		}
 		e["mount"] = mountLabel(p)
 		fss = append(fss, e)
 	}

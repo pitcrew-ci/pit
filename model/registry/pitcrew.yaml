@@ -43,6 +43,18 @@ groups:
               value: fork_guard
               brief: Downgrade profile on fork pull requests.
               stability: development
+            - id: revert
+              value: revert
+              brief: Revert run with no recorded host change, or with an unknown change.
+              stability: development
+            - id: revert_unmask
+              value: revert_unmask
+              brief: Unmask and start a systemd unit that hygiene masked.
+              stability: development
+            - id: revert_umount
+              value: revert_umount
+              brief: Unmount a tmpfs directory that pit mounted.
+              stability: development
         stability: development
         brief: Undercut action name.
         examples: ["nosync"]
@@ -114,6 +126,16 @@ groups:
         stability: development
         brief: Intercepted sync call kind.
         examples: ["fsync"]
+      - id: pitcrew.nosync.saving_max
+        type: double
+        stability: development
+        brief: Upper bound, in seconds, of the time that skip mode saves. It is the measured time of the counted sync calls. It leaves out the write time of files that are open with O_SYNC or O_DSYNC; see pitcrew.nosync.open_sync_files.
+        examples: [12.4]
+      - id: pitcrew.nosync.open_sync_files
+        type: int
+        stability: development
+        brief: Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown.
+        examples: [0]
 
   - id: registry.pitcrew.probe
     type: attribute_group
@@ -129,7 +151,7 @@ groups:
   - id: registry.pitcrew.doctor
     type: attribute_group
     display_name: Pitcrew Doctor Attributes
-    brief: Attributes for garage doctor checks.
+    brief: Attributes for telemetry doctor checks.
     attributes:
       - id: pitcrew.doctor.check
         type: string
@@ -155,7 +177,7 @@ groups:
     metric_name: pitcrew.nosync.duration
     stability: development
     brief: Duration of sync calls observed by libnosync.
-    instrument: histogram
+    instrument: counter
     unit: s
     attributes:
       - ref: pitcrew.nosync.kind
@@ -170,13 +192,24 @@ groups:
     brief: Records the outcome of a single undercut action.
     attributes:
       - ref: pitcrew.undercut.profile
-        requirement_level: required
+        requirement_level: recommended
       - ref: pitcrew.undercut.action
         requirement_level: required
       - ref: pitcrew.undercut.result
         requirement_level: required
       - ref: pitcrew.undercut.reason
         requirement_level: opt_in
+
+  - id: event.pitcrew.nosync.verdict
+    type: event
+    name: pitcrew.nosync.verdict
+    stability: development
+    brief: Records what skip mode saves at most, from the calls that count mode measured.
+    attributes:
+      - ref: pitcrew.nosync.saving_max
+        requirement_level: required
+      - ref: pitcrew.nosync.open_sync_files
+        requirement_level: recommended
 
   - id: event.pitcrew.telemetry.snapshot
     type: event
@@ -197,7 +230,7 @@ groups:
     type: event
     name: pitcrew.doctor.finding
     stability: development
-    brief: Records a finding from a garage doctor check.
+    brief: Records a finding from a telemetry doctor check.
     attributes:
       - ref: pitcrew.doctor.check
         requirement_level: required

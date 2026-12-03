@@ -14,7 +14,7 @@ var HygieneUnits = []string{
 	"plocate-updatedb.timer", "snapd.service", "unattended-upgrades.service",
 }
 
-func applyHygiene(ctx context.Context, x Exec) Result {
+func applyHygiene(ctx context.Context, x Exec, manifest string) Result {
 	if runtime.GOOS != "linux" {
 		return Result{"hygiene", "skipped", "hygiene needs Linux with systemd"}
 	}
@@ -29,16 +29,22 @@ func applyHygiene(ctx context.Context, x Exec) Result {
 	}
 	var done []string
 	for _, u := range active {
-		if err := x.Run(ctx, "sudo", "-n", "systemctl", "stop", u); err != nil {
+		// Record the change before it is made.
+		if err := addChange(manifest, Change{changeUnmask, u}); err != nil {
+			return Result{"hygiene", "failed", "cannot write the revert manifest: " + err.Error()}
+		}
+		if err := x.Run(ctx, "sudo", "-n", "systemctl", "stop", "--", u); err != nil {
+			_ = removeChange(manifest, Change{changeUnmask, u}) // nothing changed
 			if len(done) == 0 {
 				return Result{"hygiene", "skipped", "no root access: sudo -n failed"}
 			}
 			return Result{"hygiene", "failed", "could not stop " + u}
 		}
-		if err := x.Run(ctx, "sudo", "-n", "systemctl", "mask", u); err != nil {
+		// A runtime mask lives in /run, so a reboot removes it.
+		if err := x.Run(ctx, "sudo", "-n", "systemctl", "mask", "--runtime", "--", u); err != nil {
 			return Result{"hygiene", "failed", "could not mask " + u}
 		}
 		done = append(done, u)
 	}
-	return Result{"hygiene", "applied", "stopped and masked " + strings.Join(done, ", ")}
+	return Result{"hygiene", "applied", "stopped and masked (until reboot) " + strings.Join(done, ", ")}
 }

@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package undercut
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/pitcrew-ci/pit/internal/ci"
+)
+
+// ManifestName is the name of the revert manifest.
+const ManifestName = "undercut-revert.json"
+
+const manifestVersion = 1
+
+// Change kinds in the revert manifest.
+const (
+	changeUnmask = "unmask" // Target is a unit of HygieneUnits
+	changeUmount = "umount" // Target is a directory with a tmpfs of pit
+)
+
+// Change is one host change that pit made and that --revert can undo.
+type Change struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+}
+
+type manifest struct {
+	Version int      `json:"version"`
+	Changes []Change `json:"changes"`
+}
+
+// ManifestPath returns the path where pit writes the revert manifest.
+// On a persistent runner it is the state folder, because the runner empties
+// RUNNER_TEMP (and so the results folder) after each job. Elsewhere it is the
+// results folder.
+func ManifestPath(c ci.Context) string {
+	if c.Persistent() {
+		return filepath.Join(ci.StateDir(os.Getenv), ManifestName)
+	}
+	return filepath.Join(ci.ResultsDir(c, os.Getenv), ManifestName)
+}
+
+// manifestPaths lists every place where Revert looks for a manifest.
+func manifestPaths(c ci.Context) []string {
+	paths := []string{filepath.Join(ci.StateDir(os.Getenv), ManifestName)}
+	if p := filepath.Join(ci.ResultsDir(c, os.Getenv), ManifestName); p != paths[0] {
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// checkManifestFile refuses a manifest that another user can have written.
+func checkManifestFile(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return errors.New("group or others can write it")
+	}
+	if !ownedByMe(fi) {
+		return errors.New("it belongs to another user")
+	}
+	return nil
+}
+
+func readManifest(path string) (manifest, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return manifest{Version: manifestVersion}, err
+	}
+	var m manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return manifest{Version: manifestVersion}, fmt.Errorf("read %s: %w", filepath.Base(path), err)
+	}
+	return m, nil
+}
+
+func writeManifest(path string, m manifest) error {
+	if len(m.Changes) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	m.Version = manifestVersion
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// addChange appends a change to the manifest. The caller calls it before the
+// host change, so a crash between the two steps never leaves an unrecorded change.
+func addChange(path string, ch Change) error {
+	m, err := readManifest(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, old := range m.Changes {
+		if old == ch {
+			return nil
+		}
+	}
+	m.Changes = append(m.Changes, ch)
+	return writeManifest(path, m)
+}
+
+// removeChange takes a change out of the manifest.
+func removeChange(path string, ch Change) error {
+	m, err := readManifest(path)
+	if err != nil {
+		return err
+	}
+	var keep []Change
+	for _, old := range m.Changes {
+		if old != ch {
+			keep = append(keep, old)
+		}
+	}
+	m.Changes = keep
+	return writeManifest(path, m)
+}
+
+// Revert undoes the host changes in the manifests, newest first. It undoes
+// only what pit can have made: a unit of HygieneUnits, and a tmpfs with the
+// source name pit-undercut. It drops an entry that fails this check (result
+// skipped). It keeps an entry whose command fails, for a later call.
+// A call with no manifest changes nothing and returns no error.
+// It returns an error when a command fails, when it refuses a manifest, or
+// when it cannot write the log.
+func Revert(ctx context.Context, c ci.Context, version string, x Exec) ([]Result, error) {
+	var results []Result
+	var firstErr error
+	for _, path := range manifestPaths(c) {
+		res, err := revertManifest(ctx, path, x)
+		results = append(results, res...)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if len(results) == 0 {
+		results = append(results, Result{"revert", "skipped", "no recorded host change"})
+	}
+	for i := range results {
+		results[i].Reason = ci.Scrub(results[i].Reason, os.Getenv)
+	}
+	// The record has no profile: a revert run is not a profile.
+	if err := record(c, Options{Version: version}, results); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return results, firstErr
+}
+
+func revertManifest(ctx context.Context, path string, x Exec) ([]Result, error) {
+	if err := checkManifestFile(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return refused(path, err.Error())
+	}
+	m, err := readManifest(path)
+	if err != nil {
+		return refused(path, "it is not valid JSON")
+	}
+	if m.Version != manifestVersion {
+		return refused(path, fmt.Sprintf("version %d is not %d", m.Version, manifestVersion))
+	}
+	var results []Result
+	var left []Change
+	for i := len(m.Changes) - 1; i >= 0; i-- {
+		ch := m.Changes[i]
+		r := revertOne(ctx, x, ch)
+		results = append(results, r)
+		if r.Result == "failed" {
+			left = append([]Change{ch}, left...)
+		}
+	}
+	if err := writeManifest(path, manifest{Version: manifestVersion, Changes: left}); err != nil {
+		return results, err
+	}
+	for _, r := range results {
+		if r.Result == "failed" {
+			return results, fmt.Errorf("%s %s: %s", r.Action, r.Result, r.Reason)
+		}
+	}
+	return results, nil
+}
+
+// refused reports a manifest that pit does not trust. pit keeps the file.
+func refused(path, why string) ([]Result, error) {
+	r := Result{"revert", "failed", "manifest " + filepath.Base(path) + " refused: " + why}
+	return []Result{r}, fmt.Errorf("%s %s: %s", r.Action, r.Result, r.Reason)
+}
+
+func validUnit(u string) bool {
+	for _, k := range HygieneUnits {
+		if u == k {
+			return true
+		}
+	}
+	return false
+}
+
+func revertOne(ctx context.Context, x Exec, ch Change) Result {
+	switch ch.Kind {
+	case changeUnmask:
+		if !validUnit(ch.Target) {
+			return Result{"revert_unmask", "skipped", "entry dropped: " + quoteTarget(ch.Target) + " is not a unit that pit masks"}
+		}
+		if err := x.Run(ctx, "sudo", "-n", "systemctl", "unmask", "--runtime", "--", ch.Target); err != nil {
+			return Result{"revert_unmask", "failed", "could not unmask " + ch.Target}
+		}
+		// The unit ran before pit stopped it, so start it again. A unit that
+		// does not start is not reverted: keep the entry for a retry.
+		if err := x.Run(ctx, "sudo", "-n", "systemctl", "start", "--", ch.Target); err != nil {
+			return Result{"revert_unmask", "failed", "unmasked " + ch.Target + ", but it did not start"}
+		}
+		return Result{"revert_unmask", "applied", "unmasked and started " + ch.Target}
+	case changeUmount:
+		if !filepath.IsAbs(ch.Target) || filepath.Clean(ch.Target) != ch.Target {
+			return Result{"revert_umount", "skipped", "entry dropped: " + quoteTarget(ch.Target) + " is not a clean absolute path"}
+		}
+		target := resolveDir(ch.Target)
+		mine, err := isPitTmpfs(target)
+		if err != nil {
+			return Result{"revert_umount", "failed", "cannot read the mount table"}
+		}
+		if !mine {
+			return Result{"revert_umount", "skipped", target + " has no tmpfs of pit"}
+		}
+		if err := x.Run(ctx, "sudo", "-n", "umount", "--", target); err != nil {
+			return Result{"revert_umount", "failed", "could not unmount " + target}
+		}
+		return Result{"revert_umount", "applied", "unmounted " + target}
+	}
+	return Result{"revert", "skipped", "entry dropped: unknown kind " + quoteTarget(ch.Kind)}
+}
+
+func quoteTarget(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '?'
+		}
+		return r
+	}, s)
+	if len(s) > 60 {
+		s = s[:60] + "..."
+	}
+	return fmt.Sprintf("%q", s)
+}
+
+// resolveDir returns the clean path of dir with symbolic links resolved. The
+// mount table holds resolved paths. When the resolve fails, it returns the clean path.
+func resolveDir(dir string) string {
+	dir = filepath.Clean(dir)
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		return r
+	}
+	return dir
+}

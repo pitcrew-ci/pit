@@ -145,3 +145,23 @@ func TestResultsDir(t *testing.T) {
 		})
 	}
 }
+
+func TestPersistent(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{"hosted", map[string]string{"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}, false},
+		{"self-hosted", map[string]string{"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"}, true},
+		{"variable unset", map[string]string{"GITHUB_ACTIONS": "true"}, true},
+		{"not in actions", map[string]string{}, true},
+		{"variable set, not in actions", map[string]string{"RUNNER_ENVIRONMENT": "github-hosted"}, true},
+	}
+	for _, tc := range cases {
+		c := Detect(func(k string) string { return tc.env[k] })
+		if got := c.Persistent(); got != tc.want {
+			t.Errorf("%s: Persistent() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

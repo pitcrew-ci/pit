@@ -6,6 +6,7 @@ package undercut
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -19,7 +20,9 @@ type Options struct {
 	CheckBins []string
 	AllowFork bool
 	Strict    bool
-	Version   string // the pit version, for the OTLP resource
+	// AllowPersistent allows host changes on a runner that can live after the job.
+	AllowPersistent bool
+	Version         string // the pit version, for the OTLP resource
 }
 
 // TmpfsSpec is one tmpfs mount request.
@@ -61,5 +64,5 @@ func ParseTmpfs(s string) (TmpfsSpec, error) {
 	if !strings.HasPrefix(dir, "/") {
 		return TmpfsSpec{}, fmt.Errorf("--tmpfs %q: DIR must be an absolute path", s)
 	}
-	return TmpfsSpec{Dir: dir, SizeMB: n * mult}, nil
+	return TmpfsSpec{Dir: filepath.Clean(dir), SizeMB: n * mult}, nil
 }

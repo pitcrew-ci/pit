@@ -7,11 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -21,170 +21,148 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func TestGetOK(t *testing.T) {
-	payload := []byte("fake binary content")
-	sums := fmt.Sprintf("%s  libnosync-linux-amd64.so\n", sha256Hex(payload))
+// pin pins the checksum of payload for the tool and restores the table at the end.
+func pin(t *testing.T, tool Tool, payload []byte) {
+	t.Helper()
+	t.Cleanup(SetPinnedForTest(map[string]string{Key(tool): sha256Hex(payload)}))
+}
 
-	var fileHits atomic.Int32
+// fileServer serves one file and counts the requests for it.
+func fileServer(t *testing.T, name string, payload []byte, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(sums))
-		case "/libnosync-linux-amd64.so":
-			fileHits.Add(1)
-			_, _ = w.Write(payload)
-		default:
-			http.NotFound(w, r)
+		if strings.HasSuffix(r.URL.Path, "SHA256SUMS") {
+			t.Errorf("pit must not download SHA256SUMS: %s", r.URL.Path)
 		}
+		if r.URL.Path == "/"+name {
+			hits.Add(1)
+			_, _ = w.Write(payload)
+			return
+		}
+		http.NotFound(w, r)
 	}))
-	defer srv.Close()
-
+	t.Cleanup(srv.Close)
 	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	return srv
+}
+
+func TestGetOKAndCacheHit(t *testing.T) {
+	payload := []byte("fake binary content")
+	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync.so"}
+	pin(t, tool, payload)
+	var hits atomic.Int32
+	srv := fileServer(t, tool.File, payload, &hits)
 	cacheDir := t.TempDir()
-	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync-linux-amd64.so"}
 
 	got, err := Get(context.Background(), tool, cacheDir)
 	if err != nil {
-		t.Fatalf("Get() error = %v", err)
+		t.Fatal(err)
 	}
-	wantPath := filepath.Join(cacheDir, "libnosync", LibnosyncTag, "libnosync-linux-amd64.so")
-	if got != wantPath {
-		t.Fatalf("path = %q, want %q", got, wantPath)
+	if want := filepath.Join(cacheDir, "libnosync", LibnosyncTag, "libnosync.so"); got != want {
+		t.Fatalf("path = %q, want %q", got, want)
 	}
-	data, err := os.ReadFile(got)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
+	if hits.Load() != 1 {
+		t.Fatalf("hits = %d, want 1", hits.Load())
 	}
-	if string(data) != string(payload) {
-		t.Fatalf("content = %q, want %q", string(data), string(payload))
+	// A cache hit needs no network, also when the server is gone.
+	srv.Close()
+	t.Setenv("PIT_RELEASE_BASE", "http://127.0.0.1:1")
+	if got2, err := Get(context.Background(), tool, cacheDir); err != nil || got2 != got {
+		t.Fatalf("offline cache hit: %q, %v", got2, err)
 	}
-	if fileHits.Load() != 1 {
-		t.Fatalf("file download hits = %d, want 1", fileHits.Load())
-	}
-
-	// Second call should hit the cache and not download the file again.
-	got2, err := Get(context.Background(), tool, cacheDir)
-	if err != nil {
-		t.Fatalf("second Get() error = %v", err)
-	}
-	if got2 != wantPath {
-		t.Fatalf("second path = %q, want %q", got2, wantPath)
-	}
-	if fileHits.Load() != 1 {
-		t.Fatalf("file download hits after cache hit = %d, want 1", fileHits.Load())
+	if hits.Load() != 1 {
+		t.Fatalf("hits after cache hit = %d", hits.Load())
 	}
 }
 
 func TestChecksumMismatch(t *testing.T) {
-	payload := []byte("real content")
-	wrongSum := sha256Hex([]byte("other content"))
-	sums := fmt.Sprintf("%s  probe-linux-amd64\n", wrongSum)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(sums))
-		case "/probe-linux-amd64":
-			_, _ = w.Write(payload)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	tool := Tool{Repo: "runner-probe", Tag: ProbeTag, File: "probe.sh"}
+	pin(t, tool, []byte("expected content"))
+	var hits atomic.Int32
+	fileServer(t, tool.File, []byte("real content"), &hits)
 	cacheDir := t.TempDir()
-	tool := Tool{Repo: "probe", Tag: ProbeTag, File: "probe-linux-amd64"}
 
-	_, err := Get(context.Background(), tool, cacheDir)
-	if !errors.Is(err, ErrChecksum) {
-		t.Fatalf("Get() error = %v, want ErrChecksum", err)
+	if _, err := Get(context.Background(), tool, cacheDir); !errors.Is(err, ErrChecksum) {
+		t.Fatalf("err = %v, want ErrChecksum", err)
 	}
-
-	destDir := filepath.Join(cacheDir, "probe", ProbeTag)
-	entries, readErr := os.ReadDir(destDir)
-	if readErr != nil && !os.IsNotExist(readErr) {
-		t.Fatalf("ReadDir() error = %v", readErr)
-	}
+	entries, _ := os.ReadDir(filepath.Join(cacheDir, tool.Repo, tool.Tag))
 	if len(entries) != 0 {
-		t.Fatalf("expected no files left in %s, found %d", destDir, len(entries))
+		t.Fatalf("%d files left after a mismatch", len(entries))
 	}
 }
 
-func TestFileNotInSums(t *testing.T) {
-	sums := fmt.Sprintf("%s  other-file\n", sha256Hex([]byte("x")))
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(sums))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	t.Setenv("PIT_RELEASE_BASE", srv.URL)
-	cacheDir := t.TempDir()
-	tool := Tool{Repo: "probe", Tag: ProbeTag, File: "missing-file"}
-
-	_, err := Get(context.Background(), tool, cacheDir)
-	if err == nil {
-		t.Fatalf("expected error when file is missing from SHA256SUMS")
+func TestFileNotPinned(t *testing.T) {
+	t.Cleanup(SetPinnedForTest(map[string]string{}))
+	var hits atomic.Int32
+	fileServer(t, "probe.sh", []byte("x"), &hits)
+	_, err := Get(context.Background(), Tool{Repo: "runner-probe", Tag: ProbeTag, File: "probe.sh"}, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "no pinned checksum") {
+		t.Fatalf("err = %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("pit must not download a file with no pinned checksum")
 	}
 }
 
-func TestCacheHitRechecks(t *testing.T) {
+// A changed cache file is found each time, also on a machine with a shared cache.
+func TestChangedCacheFileIsRepaired(t *testing.T) {
 	payload := []byte("good binary bytes")
-	sums := fmt.Sprintf("%s  libnosync.so\n", sha256Hex(payload))
-
-	var fileHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(sums))
-		case "/libnosync.so":
-			fileHits.Add(1)
-			_, _ = w.Write(payload)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	t.Setenv("PIT_RELEASE_BASE", srv.URL)
-	cacheDir := t.TempDir()
 	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync.so"}
-
+	pin(t, tool, payload)
+	var hits atomic.Int32
+	fileServer(t, tool.File, payload, &hits)
+	cacheDir := t.TempDir()
 	path, err := Get(context.Background(), tool, cacheDir)
 	if err != nil {
-		t.Fatalf("first Get() error = %v", err)
+		t.Fatal(err)
 	}
-	if fileHits.Load() != 1 {
-		t.Fatalf("first hits = %d, want 1", fileHits.Load())
+	if err := os.WriteFile(path, []byte("evil"), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	// An attacker who also writes a SHA256SUMS in the cache folder gains nothing.
+	evilSums := sha256Hex([]byte("evil")) + "  libnosync.so\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "SHA256SUMS"), []byte(evilSums), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Get(context.Background(), tool, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(got)
+	if string(data) != string(payload) || hits.Load() != 2 {
+		t.Fatalf("content %q, hits %d", data, hits.Load())
+	}
+}
 
-	// Tamper with the cached file on disk.
+func TestCorruptCacheWithoutNetworkFails(t *testing.T) {
+	payload := []byte("good binary bytes")
+	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync.so"}
+	pin(t, tool, payload)
+	var hits atomic.Int32
+	fileServer(t, tool.File, payload, &hits)
+	cacheDir := t.TempDir()
+	path, err := Get(context.Background(), tool, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("corrupted"), 0o600); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
+		t.Fatal(err)
 	}
+	t.Setenv("PIT_RELEASE_BASE", "http://127.0.0.1:1")
+	if _, err := Get(context.Background(), tool, cacheDir); err == nil {
+		t.Fatal("want an error: corrupt cache and no network")
+	}
+}
 
-	path2, err := Get(context.Background(), tool, cacheDir)
-	if err != nil {
-		t.Fatalf("second Get() error = %v", err)
+func TestPinnedTableCoversThePins(t *testing.T) {
+	// Every pinned file must have a sha256 of 64 hex digits.
+	for k, v := range pinnedSums {
+		if _, err := hex.DecodeString(v); err != nil || len(v) != 64 {
+			t.Errorf("%s: bad checksum %q", k, v)
+		}
 	}
-	if path2 != path {
-		t.Fatalf("path2 = %q, want %q", path2, path)
-	}
-	if fileHits.Load() != 2 {
-		t.Fatalf("hits after tamper = %d, want 2", fileHits.Load())
-	}
-	data, err := os.ReadFile(path2)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	if string(data) != string(payload) {
-		t.Fatalf("restored content = %q, want %q", string(data), string(payload))
+	if _, ok := pinnedSum(Tool{Repo: "runner-probe", Tag: ProbeTag, File: "probe.sh"}); !ok {
+		t.Errorf("probe.sh of %s is not pinned: run scripts/gen-sums.sh", ProbeTag)
 	}
 }
 
@@ -237,13 +215,12 @@ func TestCacheDir(t *testing.T) {
 
 func TestRetryOnNetworkError(t *testing.T) {
 	payload := []byte("retried payload")
-	sums := fmt.Sprintf("%s  tool.bin\n", sha256Hex(payload))
+	tool := Tool{Repo: "probe", Tag: ProbeTag, File: "tool.bin"}
+	pin(t, tool, payload)
 
 	var fileAttempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(sums))
 		case "/tool.bin":
 			if fileAttempts.Add(1) == 1 {
 				if hj, ok := w.(http.Hijacker); ok {
@@ -263,7 +240,6 @@ func TestRetryOnNetworkError(t *testing.T) {
 
 	t.Setenv("PIT_RELEASE_BASE", srv.URL)
 	cacheDir := t.TempDir()
-	tool := Tool{Repo: "probe", Tag: ProbeTag, File: "tool.bin"}
 
 	path, err := Get(context.Background(), tool, cacheDir)
 	if err != nil {

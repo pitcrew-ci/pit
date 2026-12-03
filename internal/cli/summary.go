@@ -39,6 +39,9 @@ func convertNosync(c ci.Context, version string, getenv func(string) string) err
 		Scope:    "pit.nosync",
 		Metrics:  nosyncrec.MetricsSince(recs, start, now),
 	}
+	if v, ok := nosyncrec.ComputeVerdict(recs); ok {
+		b.Logs = append(b.Logs, nosyncrec.VerdictLog(v, now))
+	}
 	if err := otlpout.Append(ci.ResultsFile(c, getenv), b); err != nil {
 		return err
 	}

@@ -9,8 +9,10 @@
 | `pitcrew.doctor.check` | string | development | Name of the diagnostic check. |
 | `pitcrew.nosync.kind` | enum (`fsync`, `fdatasync`, `sync`, `syncfs`, `msync`, `sync_file_range`, `open_sync`) | development | Intercepted sync call kind. |
 | `pitcrew.nosync.mode` | string | development | Operating mode of libnosync. |
+| `pitcrew.nosync.open_sync_files` | int | development | Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown. |
+| `pitcrew.nosync.saving_max` | double | development | Upper bound, in seconds, of the time that skip mode saves. It is the measured time of the counted sync calls. It leaves out the write time of files that are open with O_SYNC or O_DSYNC; see pitcrew.nosync.open_sync_files. |
 | `pitcrew.probe.schema` | string | development | Schema version reported by the pitcrew probe. |
-| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`) | development | Undercut action name. |
+| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
 | `pitcrew.undercut.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of an undercut action. |
@@ -20,13 +22,14 @@
 | Name | Instrument | Unit | Stability | Description |
 | --- | --- | --- | --- | --- |
 | `pitcrew.nosync.calls` | counter | `{call}` | development | Count of sync calls intercepted by libnosync. |
-| `pitcrew.nosync.duration` | histogram | `s` | development | Duration of sync calls observed by libnosync. |
+| `pitcrew.nosync.duration` | counter | `s` | development | Duration of sync calls observed by libnosync. |
 
 ## Events
 
 | Name | Stability | Description |
 | --- | --- | --- |
-| `pitcrew.doctor.finding` | development | Records a finding from a garage doctor check. |
+| `pitcrew.doctor.finding` | development | Records a finding from a telemetry doctor check. |
+| `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
 | `pitcrew.telemetry.error` | development | Records that the telemetry command failed. The body holds a short reason. |
 | `pitcrew.telemetry.snapshot` | development | Records a runner telemetry snapshot from the probe. |
 | `pitcrew.undercut.action` | development | Records the outcome of a single undercut action. |
