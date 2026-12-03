@@ -36,6 +36,7 @@ type Outcome struct {
 	Databases                    []string
 	Skipped                      bool
 	Fallback                     string
+	Reason                       string // why pit chose the strategy
 	Start, End                   time.Time
 }
 
@@ -88,6 +89,7 @@ type session struct {
 	version  int
 	reflink  string
 	strategy string
+	fsync    string
 }
 
 func (o Ops) open(ctx context.Context, opt Options, out *Outcome) (*session, error) {
@@ -121,12 +123,17 @@ func (o Ops) open(ctx context.Context, opt Options, out *Outcome) (*session, err
 		}
 	}
 	out.Reflink = s.reflink
-	s.strategy, err = Pick(opt.Strategy, s.version, s.reflink)
+	if fs, ferr := db.QueryStrings(ctx, "SHOW fsync"); ferr == nil && len(fs) == 1 {
+		s.fsync = fs[0]
+	}
+	var reason string
+	s.strategy, reason, err = Pick(opt.Strategy, s.version, s.fsync)
 	if err != nil {
 		_ = db.Close(ctx)
 		return nil, err
 	}
 	out.Strategy = s.strategy
+	out.Reason = reason
 	return s, nil
 }
 

@@ -144,7 +144,7 @@ func TestCloneSQL(t *testing.T) {
 	f := newFake("180001")
 	f.comments["tpl"] = "pit-template:x"
 	o, _ := f.ops()
-	out, err := o.Clone(bg, opt("auto", "yes"), CloneInput{Names: []string{"c1"}})
+	out, err := o.Clone(bg, opt("clone", "yes"), CloneInput{Names: []string{"c1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestCloneReflinkFromDataDir(t *testing.T) {
 		return "yes"
 	}
 	out, err := o.Clone(bg, opt("auto", "auto"), CloneInput{Names: []string{"c1"}})
-	if err != nil || out.Strategy != "clone" {
+	if err != nil || out.Reflink != "yes" || out.Strategy != "wal_log" {
 		t.Errorf("%v %+v", err, out)
 	}
 	// a remote host: reflink is unknown, so wal_log
@@ -178,7 +178,7 @@ func TestCloneReflinkFromDataDir(t *testing.T) {
 	op := opt("auto", "auto")
 	op.DSN = "postgres://u:pw@db.example.com/postgres"
 	out, err = o2.Clone(bg, op, CloneInput{Names: []string{"c1"}})
-	if err != nil || out.Strategy != "wal_log" || out.Reflink != "unknown" {
+	if err != nil || out.Strategy != "wal_log" || out.Reflink != "unknown" || out.Reason == "" {
 		t.Errorf("%v %+v", err, out)
 	}
 }
@@ -295,5 +295,18 @@ func TestDropIgnoresForeign(t *testing.T) {
 	out, err := o.Drop(bg, opt("auto", "no"), false)
 	if err != nil || len(out.Databases) != 0 || len(f.execs) != 0 {
 		t.Errorf("%v %+v %q", err, out, f.execs)
+	}
+}
+
+func TestAutoFollowsFsync(t *testing.T) {
+	f := newFake("170002")
+	f.fsync = "off"
+	o, _ := f.ops()
+	out, err := o.Clone(bg, opt("auto", "no"), CloneInput{Names: []string{"c1"}})
+	if err != nil || out.Strategy != "file_copy" || out.Reason != "fsync is off" {
+		t.Errorf("%v %+v", err, out)
+	}
+	if !contains(f.execs, `CREATE DATABASE "c1" TEMPLATE "tpl" STRATEGY = FILE_COPY`) {
+		t.Errorf("%q", f.execs)
 	}
 }

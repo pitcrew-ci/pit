@@ -99,8 +99,16 @@ func TestIntegrationPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("create: version %d strategy %s reflink %s", out.VersionNum, out.Strategy, out.Reflink)
+	t.Logf("create: version %d strategy %s (%s) reflink %s", out.VersionNum, out.Strategy, out.Reason, out.Reflink)
 	want := "wal_log"
+	if c, cerr := pgx.Connect(ctx, dsn); cerr == nil {
+		var fsync string
+		_ = c.QueryRow(ctx, `SHOW fsync`).Scan(&fsync)
+		c.Close(ctx)
+		if fsync == "off" {
+			want = "file_copy"
+		}
+	}
 	if out.VersionNum < 150000 {
 		want = "legacy"
 	}
@@ -185,7 +193,7 @@ func TestMeasurePG(t *testing.T) {
 	for _, s := range strategies {
 		so := opt
 		so.Strategy = s
-		if _, err := pgtemplate.Pick(s, out.VersionNum, hint); err != nil {
+		if _, _, err := pgtemplate.Pick(s, out.VersionNum, "off"); err != nil {
 			t.Logf("MEASURE strategy=%s not available: %v", s, err)
 			continue
 		}

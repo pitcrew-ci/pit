@@ -23,13 +23,14 @@ type fakeDB struct {
 	queries  []string
 	version  string
 	dataDir  string
+	fsync    string
 	comments map[string]string // database name -> comment; a key means: the database exists
 	fail     map[string][]error
 	closed   bool
 }
 
 func newFake(version string) *fakeDB {
-	return &fakeDB{version: version, dataDir: "/data", comments: map[string]string{}, fail: map[string][]error{}}
+	return &fakeDB{version: version, fsync: "on", dataDir: "/data", comments: map[string]string{}, fail: map[string][]error{}}
 }
 
 func (f *fakeDB) failNext(prefix string, errs ...error) {
@@ -71,6 +72,8 @@ func (f *fakeDB) QueryStrings(_ context.Context, sql string, args ...any) ([]str
 	switch {
 	case sql == "SHOW server_version_num":
 		return []string{f.version}, nil
+	case sql == "SHOW fsync":
+		return []string{f.fsync}, nil
 	case sql == "SHOW data_directory":
 		return []string{f.dataDir}, nil
 	case sql == commentQuery:

@@ -114,7 +114,7 @@ func pgFinish(cmd *cobra.Command, version, dsn string, out pgtemplate.Outcome, e
 		fmt.Fprintf(cmd.ErrOrStderr(), "pit garage pg-template: %s skipped, the template is current, %.2f s\n", out.Operation, secs)
 		return nil
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "pit garage pg-template: %s %d %s, strategy %s, %.2f s\n", out.Operation, n, noun, out.Strategy, secs)
+	fmt.Fprintf(cmd.ErrOrStderr(), "pit garage pg-template: %s %d %s, strategy %s (%s), %.2f s\n", out.Operation, n, noun, out.Strategy, out.Reason, secs)
 	return nil
 }
 
@@ -186,8 +186,8 @@ func newPgTemplateCmd(version string) *cobra.Command {
 	p.StringVar(&f.dsn, "dsn", "", "connection URL (default: DATABASE_URL, then the libpq variables)")
 	p.StringVar(&f.maintenanceDB, "maintenance-db", "postgres", "database for the connection that runs CREATE DATABASE")
 	p.StringVar(&f.template, "template", "", "name of the template database")
-	p.StringVar(&f.strategy, "strategy", "auto", "auto, clone, file_copy, wal_log or legacy")
-	p.StringVar(&f.reflink, "reflink", "auto", "auto, yes or no: whether the data directory is on a reflink file system")
+	p.StringVar(&f.strategy, "strategy", "auto", "auto, clone, file_copy, wal_log or legacy (auto: file_copy when fsync is off, else wal_log; legacy before PostgreSQL 15)")
+	p.StringVar(&f.reflink, "reflink", "auto", "auto, yes or no: whether the data directory is on a reflink file system (only recorded)")
 
 	// create
 	var migrate, source string

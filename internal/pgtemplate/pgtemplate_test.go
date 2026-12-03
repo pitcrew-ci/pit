@@ -41,36 +41,36 @@ func TestCloneName(t *testing.T) {
 
 func TestStrategyAuto(t *testing.T) {
 	rows := []struct {
-		v       int
-		reflink string
-		want    string
+		v     int
+		fsync string
+		want  string
 	}{
-		{140010, "yes", StrategyLegacy},
-		{149999, "no", StrategyLegacy},
-		{150000, "yes", StrategyWalLog},
-		{170005, "yes", StrategyWalLog},
-		{179999, "unknown", StrategyWalLog},
-		{180000, "yes", StrategyClone},
-		{180001, "no", StrategyWalLog},
-		{180001, "unknown", StrategyWalLog},
-		{190000, "yes", StrategyClone},
+		{140010, "off", StrategyLegacy},
+		{149999, "on", StrategyLegacy},
+		{150000, "off", StrategyFileCopy},
+		{170005, "off", StrategyFileCopy},
+		{150000, "on", StrategyWalLog},
+		{179999, "", StrategyWalLog},
+		{180001, "off", StrategyFileCopy},
+		{180001, "on", StrategyWalLog},
+		{190000, "", StrategyWalLog},
 	}
 	for _, r := range rows {
-		got, err := Pick("auto", r.v, r.reflink)
-		if err != nil || got != r.want {
-			t.Errorf("%d %s: got %q, %v; want %q", r.v, r.reflink, got, err, r.want)
+		got, reason, err := Pick("auto", r.v, r.fsync)
+		if err != nil || got != r.want || reason == "" {
+			t.Errorf("%d %q: got %q, %q, %v; want %q", r.v, r.fsync, got, reason, err, r.want)
 		}
 	}
 	for _, c := range []struct {
 		want string
 		v    int
 	}{{"clone", 170000}, {"wal_log", 140000}, {"file_copy", 140000}, {"fast", 180000}} {
-		if _, err := Pick(c.want, c.v, "yes"); err == nil {
+		if _, _, err := Pick(c.want, c.v, "off"); err == nil {
 			t.Errorf("%s %d: want error", c.want, c.v)
 		}
 	}
-	if got, err := Pick("legacy", 180000, "yes"); err != nil || got != "legacy" {
-		t.Errorf("legacy: %q %v", got, err)
+	if got, _, err := Pick("clone", 180000, "on"); err != nil || got != "clone" {
+		t.Errorf("explicit clone: %q %v", got, err)
 	}
 }
 

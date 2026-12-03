@@ -13,34 +13,39 @@ const (
 	StrategyLegacy   = "legacy"
 )
 
-// Pick selects the copy strategy from the server version and the reflink
-// state. want is auto, clone, file_copy, wal_log or legacy.
-func Pick(want string, versionNum int, reflink string) (string, error) {
+// Pick selects the copy strategy and the reason. want is auto, clone,
+// file_copy, wal_log or legacy. fsync is the value of the server setting
+// fsync (on, off, or empty when unknown).
+//
+// auto follows what we measured: before PostgreSQL 15 it is legacy; with
+// fsync off it is file_copy; with fsync on or unknown it is wal_log. auto
+// never picks clone, because clone was not faster than file_copy.
+func Pick(want string, versionNum int, fsync string) (string, string, error) {
 	switch want {
 	case "", StrategyAuto:
 		switch {
 		case versionNum < 150000:
-			return StrategyLegacy, nil
-		case versionNum < 180000:
-			return StrategyWalLog, nil
-		case reflink == "yes":
-			return StrategyClone, nil
+			return StrategyLegacy, "the server is older than PostgreSQL 15", nil
+		case fsync == "off":
+			return StrategyFileCopy, "fsync is off", nil
+		case fsync == "on":
+			return StrategyWalLog, "fsync is on", nil
 		default:
-			return StrategyWalLog, nil
+			return StrategyWalLog, "fsync is unknown", nil
 		}
 	case StrategyClone:
 		if versionNum < 180000 {
-			return "", usagef("strategy clone needs PostgreSQL 18 or newer (server_version_num %d)", versionNum)
+			return "", "", usagef("strategy clone needs PostgreSQL 18 or newer (server_version_num %d)", versionNum)
 		}
 	case StrategyFileCopy, StrategyWalLog:
 		if versionNum < 150000 {
-			return "", usagef("strategy %s needs PostgreSQL 15 or newer (server_version_num %d)", want, versionNum)
+			return "", "", usagef("strategy %s needs PostgreSQL 15 or newer (server_version_num %d)", want, versionNum)
 		}
 	case StrategyLegacy:
 	default:
-		return "", usagef("unknown strategy %q: use auto, clone, file_copy, wal_log or legacy", want)
+		return "", "", usagef("unknown strategy %q: use auto, clone, file_copy, wal_log or legacy", want)
 	}
-	return want, nil
+	return want, "set with --strategy", nil
 }
 
 // CreateSQL returns the SQL statements that copy template to name.
