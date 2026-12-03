@@ -290,5 +290,20 @@ func TestSummaryNoVerdictInSkipMode(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "fsync skip saves") {
 		t.Fatalf("verdict in skip mode:\n%s", out.String())
+
+func TestGarageUsageExitCodes(t *testing.T) {
+	for _, args := range [][]string{
+		{"garage", "apply"},
+		{"garage", "apply", "nope"},
+		{"garage", "apply", "mongodb"},
+		{"garage", "preset", "postgres", "--format", "nope"},
+		{"garage", "preset", "postgres", "--format", "services", "--tmpfs-size", "1x"},
+	} {
+		if code := ExitCode(execArgs(t, args...)); code != 2 {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+	}
+	if err := execArgs(t, "garage", "preset", "postgres", "--format", "services"); err != nil {
+		t.Fatalf("services format: %v", err)
 	}
 }

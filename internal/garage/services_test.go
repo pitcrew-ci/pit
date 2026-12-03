@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package garage
+
+import (
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+type svcDoc struct {
+	Services map[string]struct {
+		Image   string            `yaml:"image"`
+		Env     map[string]string `yaml:"env"`
+		Ports   []string          `yaml:"ports"`
+		Options string            `yaml:"options"`
+	} `yaml:"services"`
+}
+
+func services(t *testing.T, name, version string, o ServicesOptions) (string, svcDoc) {
+	t.Helper()
+	p, err := Get(name, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Services(p, o)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	var d svcDoc
+	if err := yaml.Unmarshal([]byte(out), &d); err != nil {
+		t.Fatalf("%s: not YAML: %v\n%s", name, err, out)
+	}
+	if _, ok := d.Services[name]; !ok {
+		t.Fatalf("%s: no entry\n%s", name, out)
+	}
+	return out, d
+}
+
+func TestServicesAllPresetsAreYAML(t *testing.T) {
+	for _, n := range Names() {
+		out, d := services(t, n, "", ServicesOptions{})
+		s := d.Services[n]
+		if s.Image == "" || len(s.Ports) != 1 || !strings.Contains(s.Options, "--health-cmd") || !strings.Contains(s.Options, "--label pit.garage="+n) {
+			t.Fatalf("%s:\n%s", n, out)
+		}
+	}
+}
+
+func TestServicesPostgres(t *testing.T) {
+	out, d := services(t, "postgres", "17", ServicesOptions{TmpfsSize: "512m"})
+	s := d.Services["postgres"]
+	if s.Image != "postgres:17" || s.Env["POSTGRES_INITDB_ARGS"] != "--no-sync" || s.Env["POSTGRES_PASSWORD"] == "" {
+		t.Fatal(out)
+	}
+	if !strings.Contains(s.Options, "--tmpfs /var/lib/postgresql/data:rw,size=512m") {
+		t.Fatal(s.Options)
+	}
+	if !strings.Contains(s.Options, `--health-cmd "pg_isready -U postgres"`) {
+		t.Fatal(s.Options)
+	}
+	if !strings.Contains(out, "pit garage apply postgres") || !strings.Contains(out, "fsync=off") {
+		t.Fatal("no apply comment:\n" + out)
+	}
+	if strings.Contains(out, "command:") {
+		t.Fatal("a services entry has no command")
+	}
+}
+
+func TestServicesPostgres18TmpfsPath(t *testing.T) {
+	for _, v := range []string{"18", "18.1", "", "latest"} {
+		_, d := services(t, "postgres", v, ServicesOptions{})
+		if !strings.Contains(d.Services["postgres"].Options, "--tmpfs /var/lib/postgresql:rw") {
+			t.Fatalf("version %q: %s", v, d.Services["postgres"].Options)
+		}
+	}
+	_, d := services(t, "postgres", "16", ServicesOptions{})
+	if !strings.Contains(d.Services["postgres"].Options, "/var/lib/postgresql/data:rw") {
+		t.Fatal(d.Services["postgres"].Options)
+	}
+}
+
+func TestServicesNoTmpfsAndBadSize(t *testing.T) {
+	_, d := services(t, "postgres", "17", ServicesOptions{NoTmpfs: true})
+	if strings.Contains(d.Services["postgres"].Options, "--tmpfs") {
+		t.Fatal("tmpfs present")
+	}
+	p, _ := Get("postgres", "17")
+	for _, bad := range []string{"1x", "-1g", "0", "1g --privileged", "abc"} {
+		if _, err := Services(p, ServicesOptions{TmpfsSize: bad}); err == nil {
+			t.Fatalf("size %q accepted", bad)
+		}
+	}
+}
+
+func TestServicesRedisAllViaApply(t *testing.T) {
+	out, d := services(t, "redis", "7", ServicesOptions{})
+	if strings.Contains(d.Services["redis"].Options, "--tmpfs") {
+		t.Fatal("redis has no tmpfs")
+	}
+	if !strings.Contains(out, "pit garage apply redis") {
+		t.Fatal(out)
+	}
+}
+
+func TestServicesMongoNoApply(t *testing.T) {
+	out, _ := services(t, "mongodb", "", ServicesOptions{})
+	if !strings.Contains(out, "does not support mongodb") {
+		t.Fatal(out)
+	}
+}
+
+func TestFormatServicesDefault(t *testing.T) {
+	p, _ := Get("mysql", "8")
+	out, err := Format(p, "services")
+	if err != nil || !strings.Contains(out, "size=1g") {
+		t.Fatal(out, err)
+	}
+}

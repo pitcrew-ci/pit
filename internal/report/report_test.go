@@ -235,6 +235,18 @@ func TestMarkdownRevertRunDoesNotHideApply(t *testing.T) {
 	bs := []otlpout.Batch{runBatch("100", 100, "nosync"), runBatch("", 200, "revert")}
 	md := Markdown(bs)
 	if !strings.Contains(md, "| nosync |") || !strings.Contains(md, "| revert |") {
+
+func TestMarkdownGarageSection(t *testing.T) {
+	b := otlpout.Batch{Logs: []*logspb.LogRecord{{
+		EventName: semconv.PitcrewGarageApply,
+		Attributes: []*commonpb.KeyValue{
+			{Key: semconv.PitcrewGarageService, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "postgres"}}},
+			{Key: semconv.PitcrewGarageSetting, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "fsync"}}},
+			{Key: semconv.PitcrewGarageResult, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "applied"}}},
+		},
+	}}}
+	md := Markdown([]otlpout.Batch{b})
+	if !strings.Contains(md, "## Garage") || !strings.Contains(md, "| postgres | fsync | applied |") {
 		t.Fatal(md)
 	}
 }

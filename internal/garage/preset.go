@@ -87,7 +87,7 @@ func sortedKeys(m map[string]string) []string {
 	return k
 }
 
-// Format renders a preset as docker-args, compose or env.
+// Format renders a preset as docker-args, compose, env or services.
 func Format(p Preset, format string) (string, error) {
 	switch format {
 	case "docker-args":
@@ -130,6 +130,8 @@ func Format(p Preset, format string) (string, error) {
 		}
 		sb.Write(data)
 		return sb.String(), nil
+	case "services":
+		return Services(p, ServicesOptions{})
 	}
-	return "", fmt.Errorf("unknown format %q (use docker-args, compose or env)", format)
+	return "", fmt.Errorf("unknown format %q (use docker-args, compose, env or services)", format)
 }

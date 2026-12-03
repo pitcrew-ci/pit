@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package garage
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// LabelKey is the container label that pit garage sets in a services entry.
+// The apply command uses it to find the container.
+const LabelKey = "pit.garage"
+
+// DefaultTmpfsSize is the tmpfs size in a services entry when no flag is set.
+const DefaultTmpfsSize = "1g"
+
+var tmpfsSizeRe = regexp.MustCompile(`^[1-9][0-9]*[kKmMgG]?$`)
+
+// ServicesOptions are the settings for the services format.
+type ServicesOptions struct {
+	TmpfsSize string // for example 1g; empty means DefaultTmpfsSize
+	NoTmpfs   bool   // do not add --tmpfs
+}
+
+// serviceSpec holds the facts that a services entry needs and that the
+// preset file does not hold.
+type serviceSpec struct {
+	Port   int
+	Health string            // docker health command
+	Env    map[string]string // extra env that the image needs to start
+	// Apply is true when pit garage apply supports the service.
+	Apply bool
+}
+
+var serviceSpecs = map[string]serviceSpec{
+	"postgres": {Port: 5432, Health: "pg_isready -U postgres",
+		Env: map[string]string{"POSTGRES_PASSWORD": "postgres"}, Apply: true},
+	"mysql": {Port: 3306, Health: "mysqladmin ping -h 127.0.0.1 --silent",
+		Env: map[string]string{"MYSQL_ALLOW_EMPTY_PASSWORD": "yes"}, Apply: true},
+	"mariadb": {Port: 3306, Health: "healthcheck.sh --connect --innodb_initialized",
+		Env: map[string]string{"MARIADB_ALLOW_EMPTY_ROOT_PASSWORD": "1"}, Apply: true},
+	"redis":   {Port: 6379, Health: "redis-cli ping", Apply: true},
+	"valkey":  {Port: 6379, Health: "valkey-cli ping", Apply: true},
+	"mongodb": {Port: 27017, Health: "mongosh --quiet --eval db.hello().ok"},
+	"elasticsearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",
+		Env: map[string]string{"xpack.security.enabled": "false"}},
+	"opensearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",
+		Env: map[string]string{"DISABLE_SECURITY_PLUGIN": "true", "DISABLE_INSTALL_DEMO_CONFIG": "true"}},
+}
+
+// SupportsApply reports whether pit garage apply handles the preset.
+func SupportsApply(name string) bool { return serviceSpecs[name].Apply }
+
+func imageTag(image string) string {
+	i := strings.LastIndex(image, ":")
+	if i < 0 || strings.Contains(image[i:], "/") {
+		return ""
+	}
+	return image[i+1:]
+}
+
+// tmpfsDirs returns the tmpfs folders for a services entry. PostgreSQL 18
+// and later keep the data in a versioned folder below /var/lib/postgresql.
+// An empty tag means the latest image, which is 18 or later.
+func tmpfsDirs(p Preset) []string {
+	if p.Name != "postgres" {
+		return p.Tmpfs
+	}
+	tag := imageTag(p.Image)
+	if tag == "" || tag == "latest" {
+		return []string{"/var/lib/postgresql"}
+	}
+	major, err := strconv.Atoi(strings.SplitN(tag, ".", 2)[0])
+	if err == nil && major >= 18 {
+		return []string{"/var/lib/postgresql"}
+	}
+	return p.Tmpfs
+}
+
+func scalar(s string) (string, error) {
+	b, err := yaml.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(b), "\n"), nil
+}
+
+func optArg(s string) string {
+	if strings.ContainsAny(s, " \t") {
+		return `"` + s + `"`
+	}
+	return s
+}
+
+// Services renders a preset as a services: entry for a GitHub workflow.
+// A services entry has no command or entrypoint. Server flags that cannot
+// go in env or options stay out. A comment names them.
+func Services(p Preset, o ServicesOptions) (string, error) {
+	spec, ok := serviceSpecs[p.Name]
+	if !ok {
+		return "", fmt.Errorf("no services format for preset %q", p.Name)
+	}
+	size := o.TmpfsSize
+	if size == "" {
+		size = DefaultTmpfsSize
+	}
+	if !tmpfsSizeRe.MatchString(size) {
+		return "", fmt.Errorf("invalid tmpfs size %q (use a number with k, m or g, for example 1g)", size)
+	}
+	var sb strings.Builder
+	for _, n := range p.Notes {
+		sb.WriteString("# " + n + "\n")
+	}
+	if len(p.Args) > 0 {
+		sb.WriteString("# A services entry has no command. These server flags cannot go in the entry:\n")
+		sb.WriteString("#   " + strings.Join(argSettings(p.Args), " ") + "\n")
+		if spec.Apply {
+			sb.WriteString("# After the container starts, run: pit garage apply " + p.Name + "\n")
+		} else {
+			sb.WriteString("# pit garage apply does not support " + p.Name + ". Use the docker-args or compose format.\n")
+		}
+	}
+	env := map[string]string{}
+	for k, v := range p.Env {
+		env[k] = v
+	}
+	for k, v := range spec.Env {
+		env[k] = v
+	}
+	img, err := scalar(p.Image)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString("services:\n  " + p.Name + ":\n    image: " + img + "\n")
+	if len(env) > 0 {
+		sb.WriteString("    env:\n")
+		for _, k := range sortedKeys(env) {
+			ks, err := scalar(k)
+			if err != nil {
+				return "", err
+			}
+			vs, err := scalar(env[k])
+			if err != nil {
+				return "", err
+			}
+			sb.WriteString("      " + ks + ": " + vs + "\n")
+		}
+	}
+	sb.WriteString(fmt.Sprintf("    ports:\n      - \"%d:%d\"\n", spec.Port, spec.Port))
+	var opts []string
+	if !o.NoTmpfs {
+		for _, d := range tmpfsDirs(p) {
+			opts = append(opts, "--tmpfs "+d+":rw,size="+size)
+		}
+	}
+	opts = append(opts,
+		"--health-cmd "+optArg(spec.Health),
+		"--health-interval 2s", "--health-timeout 5s", "--health-retries 30",
+		"--label "+LabelKey+"="+p.Name)
+	line, err := scalar(strings.Join(opts, " "))
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString("    options: " + line + "\n")
+	return sb.String(), nil
+}
+
+// argSettings turns server arguments into readable name=value words.
+func argSettings(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-c" && i+1 < len(args) {
+			out = append(out, args[i+1])
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--") && !strings.Contains(a, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			out = append(out, a+"="+quote(args[i+1]))
+			i++
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}

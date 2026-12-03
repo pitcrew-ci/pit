@@ -55,7 +55,7 @@ func latestUndercutRun(bs []otlpout.Batch) (uint64, string) {
 
 // Markdown writes the job summary. It leaves out empty sections.
 func Markdown(bs []otlpout.Batch) string {
-	var undercut, doctor []string
+	var undercut, doctor, garage []string
 	progs := map[string]*prog{}
 	var snapshot map[string]any
 	var saving float64
@@ -78,6 +78,12 @@ func Markdown(bs []otlpout.Batch) string {
 				undercut = append(undercut, fmt.Sprintf("| %s | %s | %s |", esc(a),
 					esc(strAttr(l.Attributes, semconv.PitcrewUndercutResult)),
 					esc(strAttr(l.Attributes, semconv.PitcrewUndercutReason))))
+			case semconv.PitcrewGarageApply:
+				garage = append(garage, fmt.Sprintf("| %s | %s | %s | %s |",
+					esc(strAttr(l.Attributes, semconv.PitcrewGarageService)),
+					esc(strAttr(l.Attributes, semconv.PitcrewGarageSetting)),
+					esc(strAttr(l.Attributes, semconv.PitcrewGarageResult)),
+					esc(strAttr(l.Attributes, semconv.PitcrewGarageReason))))
 			case semconv.PitcrewDoctorFinding:
 				doctor = append(doctor, fmt.Sprintf("- %s `%s`: %s", l.SeverityText,
 					strAttr(l.Attributes, semconv.PitcrewDoctorCheck), esc(l.Body.GetStringValue())))
@@ -128,6 +134,11 @@ func Markdown(bs []otlpout.Batch) string {
 		section("Undercut")
 		sb.WriteString("| Action | Result | Reason |\n| --- | --- | --- |\n")
 		sb.WriteString(strings.Join(undercut, "\n") + "\n\n")
+	}
+	if len(garage) > 0 {
+		section("Garage")
+		sb.WriteString("| Service | Setting | Result | Reason |\n| --- | --- | --- | --- |\n")
+		sb.WriteString(strings.Join(garage, "\n") + "\n\n")
 	}
 	if len(progs) > 0 || hasVerdict {
 		var list []*prog
