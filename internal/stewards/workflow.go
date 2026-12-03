@@ -84,8 +84,8 @@ func Find(root, dir string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range ents {
-		if !e.Type().IsRegular() {
-			continue
+		if e.IsDir() {
+			continue // Load gives PIT000 for an entry that is not a regular file.
 		}
 		ext := strings.ToLower(filepath.Ext(e.Name()))
 		if ext == ".yml" || ext == ".yaml" {
@@ -122,6 +122,10 @@ func Load(root string, paths []string) (ws []Workflow, parseFindings []Finding) 
 			bad(1, "The file is larger than 4 MiB.")
 			continue
 		}
+		if errors.Is(err, errNotRegular) {
+			bad(1, "The entry is not a regular file.")
+			continue
+		}
 		if err != nil {
 			bad(1, "The file cannot be read.")
 			continue
@@ -151,7 +155,10 @@ func Load(root string, paths []string) (ws []Workflow, parseFindings []Finding) 
 
 const maxFileSize = 4 << 20
 
-var errTooBig = errors.New("file too big")
+var (
+	errTooBig     = errors.New("file too big")
+	errNotRegular = errors.New("not a regular file")
+)
 
 // readLimited reads a regular file of at most maxFileSize bytes.
 func readLimited(path string) ([]byte, error) {
@@ -160,7 +167,7 @@ func readLimited(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, errNotRegular
 	}
 	if st.Size() > maxFileSize {
 		return nil, errTooBig

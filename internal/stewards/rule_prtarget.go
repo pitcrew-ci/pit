@@ -31,9 +31,12 @@ var prRefPatterns = []string{
 }
 
 var (
-	ghPRCheckoutRe = regexp.MustCompile(`\bgh\s+pr\s+checkout\b`)
+	// A command start: the line start, or after ; & | ( and then sudo or
+	// environment assignments.
+	cmdStart       = `(?:^|[;&|(])\s*(?:sudo\s+|\w+=\S*\s+)*`
+	ghPRCheckoutRe = regexp.MustCompile(cmdStart + `gh\s+pr\s+checkout\b`)
+	gitGetCodeRe   = regexp.MustCompile(cmdStart + `git\s+(?:-C\s+\S+\s+|-\S+\s+)*(?:fetch|pull|checkout|switch|clone|worktree\s+add|reset|merge|cherry-pick)\b`)
 	pullHeadRe     = regexp.MustCompile(`\bpull/.+?/(head|merge)\b`)
-	gitOrGhRe      = regexp.MustCompile(`\b(git|gh)\b`)
 	envRefRe       = regexp.MustCompile(`\benv\.([a-z0-9_]+)`)
 	ghRunDownload  = regexp.MustCompile(`\bgh\s+run\s+download\b`)
 )
@@ -98,10 +101,12 @@ func checkPRTarget(ws []Workflow, _ Config) []Finding {
 				}
 				for _, l := range runLines(*s.Run) {
 					t := strings.TrimSpace(l.Text)
-					if strings.HasPrefix(t, "#") || !gitOrGhRe.MatchString(t) {
+					if strings.HasPrefix(t, "#") {
 						continue
 					}
-					if ghPRCheckoutRe.MatchString(t) || hasPRPattern(t) {
+					// Only a command that gets code counts. A line that names
+					// the head SHA for a status or a log is not a checkout.
+					if ghPRCheckoutRe.MatchString(t) || gitGetCodeRe.MatchString(t) && hasPRPattern(t) {
 						out = append(out, mk(rulePRTarget, "", w, j.ID, l.Pos, msg+" A run line gets the pull request code."))
 					}
 				}

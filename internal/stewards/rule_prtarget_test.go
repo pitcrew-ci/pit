@@ -42,6 +42,8 @@ func TestPRTargetForms(t *testing.T) {
 		{"gh pr checkout", "pull_request_target", "      - run: gh pr checkout ${{ github.event.number }}\n"},
 		{"git fetch pull head", "pull_request_target", "      - run: |\n          git fetch origin pull/${{ github.event.number }}/head\n"},
 		{"git checkout head sha", "pull_request_target", "      - run: git checkout ${{ github.event.pull_request.head.sha }}\n"},
+		{"chained", "pull_request_target", "      - run: cd x && git fetch origin ${{ github.event.pull_request.head.sha }}\n"},
+		{"sudo and -C", "pull_request_target", "      - run: sudo git -C /tmp/r checkout ${{ github.head_ref }}\n"},
 		{"issue_comment", "issue_comment", checkoutWith + "refs/pull/${{ github.event.issue.number }}/head\n"},
 		{"issue_comment gh", "issue_comment", "      - run: gh pr checkout 1\n"},
 		{"workflow_run", "workflow_run", checkoutWith + "${{ github.event.workflow_run.head_sha }}\n"},
@@ -57,6 +59,10 @@ func TestPRTargetForms(t *testing.T) {
 		{"plain pull_request", "pull_request", checkoutWith + "${{ github.event.pull_request.head.sha }}\n"},
 		{"shell comment", "pull_request_target", "      - run: |\n          # git fetch origin pull/1/head\n          echo hi\n"},
 		{"echo only", "pull_request_target", "      - run: echo ${{ github.head_ref }}\n"},
+		{"gh api status", "pull_request_target", "      - run: gh api repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }} -f state=success\n"},
+		{"gh pr comment", "workflow_run", "      - run: gh pr comment 1 --body \"checked ${{ github.event.workflow_run.head_sha }}\"\n"},
+		{"git log", "pull_request_target", "      - run: git log -1 --format=%s ${{ github.event.pull_request.head.sha }}\n"},
+		{"echo git url", "pull_request_target", "      - run: echo \"see https://example.com/repo.git for ${{ github.event.pull_request.head.sha }}\"\n"},
 		{"safe env", "pull_request_target", "      - uses: actions/checkout@v4\n        env:\n          X: main\n        with:\n          ref: ${{ env.X }}\n"},
 	}
 	for _, c := range ok {
