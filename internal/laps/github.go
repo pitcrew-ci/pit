@@ -24,7 +24,7 @@ const (
 	RequestTimeout     = 30 * time.Second
 	MaxRuns            = 100
 	MaxDownloadBytes   = 100 << 20
-	MaxUnpackedBytes   = 200 << 20
+	MaxUnpackedBytes   = 32 << 20
 	defaultAPIBase     = "https://api.github.com"
 	apiVersion         = "2022-11-28"
 	maxErrorMessageLen = 200
@@ -347,4 +347,21 @@ func (g GitHub) Results(ctx context.Context, repo string, a ArtifactRef) (string
 		return "", err
 	}
 	return path, nil
+}
+
+// DefaultBranch returns the default branch of the repository.
+func (g GitHub) DefaultBranch(ctx context.Context, repo string) (string, error) {
+	if err := CheckRepo(repo); err != nil {
+		return "", err
+	}
+	var body struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := g.getJSON(ctx, g.base()+"/repos/"+repo, &body); err != nil {
+		return "", err
+	}
+	if body.DefaultBranch == "" {
+		return "", errors.New("the repository has no default branch")
+	}
+	return body.DefaultBranch, nil
 }

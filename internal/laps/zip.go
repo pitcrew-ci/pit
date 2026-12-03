@@ -11,6 +11,9 @@ import (
 	"strings"
 )
 
+// MaxZipEntries is the largest count of entries in an artifact zip.
+const MaxZipEntries = 1000
+
 // ExtractResults returns the content of each zip entry whose base name ends in .otlp.jsonl.
 // Entries are read into memory by name. Nothing is written to a path from the archive.
 // The sum of the unpacked sizes is counted while reading. More than maxBytes is an error.
@@ -18,6 +21,9 @@ func ExtractResults(zipData []byte, maxBytes int64) ([][]byte, error) {
 	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
 	if err != nil {
 		return nil, fmt.Errorf("read zip: %w", err)
+	}
+	if len(zr.File) > MaxZipEntries {
+		return nil, fmt.Errorf("zip has more than %d entries", MaxZipEntries)
 	}
 	var out [][]byte
 	var total int64

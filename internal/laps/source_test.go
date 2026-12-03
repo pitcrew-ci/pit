@@ -5,6 +5,7 @@ package laps
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,5 +101,26 @@ func TestExtractOddNames(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 0 {
 		t.Errorf("files were written: %v", entries)
+	}
+}
+
+func TestExtractTooManyEntries(t *testing.T) {
+	files := map[string][]byte{}
+	for i := 0; i <= MaxZipEntries; i++ {
+		files[fmt.Sprintf("f%d.txt", i)] = nil
+	}
+	if _, err := ExtractResults(makeZip(t, files), 1<<20); err == nil {
+		t.Fatal("want an error for many entries")
+	}
+}
+
+func TestReadLocalLongLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "big.otlp.jsonl")
+	if err := os.WriteFile(p, bytes.Repeat([]byte("x"), MaxLineBytes+10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, warns := ReadLocal([]string{p})
+	if len(got) != 0 || len(warns) != 1 || !strings.Contains(warns[0], "longer than") {
+		t.Fatalf("got %v, warnings %v", got, warns)
 	}
 }

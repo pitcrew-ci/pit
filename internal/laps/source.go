@@ -3,6 +3,7 @@
 package laps
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,6 +15,18 @@ import (
 )
 
 const resultsSuffix = ".otlp.jsonl"
+
+// MaxLineBytes is the longest line of a results file that pit laps reads.
+const MaxLineBytes = 1 << 20
+
+// ReadResults reads one results file with the line limit.
+func ReadResults(path string) ([]otlpout.Batch, error) {
+	bs, _, err := otlpout.ReadFileMax(path, MaxLineBytes)
+	if errors.Is(err, otlpout.ErrLineTooLong) {
+		return nil, fmt.Errorf("a line is longer than %d bytes", MaxLineBytes)
+	}
+	return bs, err
+}
 
 // ReadLocal reads OTLP results files. Each path is a file, or a folder.
 // For a folder, it reads all *.otlp.jsonl files in it, recursively, in sorted order.
@@ -53,7 +66,7 @@ func ReadLocal(paths []string) (map[string][]otlpout.Batch, []string) {
 		if _, done := out[f]; done {
 			continue
 		}
-		bs, _, err := otlpout.ReadFile(f)
+		bs, err := ReadResults(f)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("cannot read %s: %v", f, pathErr(err)))
 			continue

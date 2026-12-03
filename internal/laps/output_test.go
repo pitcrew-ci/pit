@@ -149,3 +149,27 @@ func TestBatchVerdicts(t *testing.T) {
 		t.Error("an ok row must give no record")
 	}
 }
+
+func TestMarkdownEscapesMarkup(t *testing.T) {
+	names := []string{"[x](http://evil)", "<img src=x>", "a`b", "@octocat", "a\rb\x01c", "![i](u)"}
+	var rows []Row
+	for _, n := range names {
+		rows = append(rows, row(n, VerdictOK, 1, 1, 1))
+	}
+	md := Markdown(rows, DefaultOptions(), 11)
+	for _, bad := range []string{"<img", "[x]", "@octocat", "\r", "\x01"} {
+		if strings.Contains(md, bad) {
+			t.Errorf("unescaped %q in\n%s", bad, md)
+		}
+	}
+	if !strings.Contains(md, "&lt;img") || !strings.Contains(md, `\[x\]`) || !strings.Contains(md, "&#64;octocat") || !strings.Contains(md, "a\\`b") {
+		t.Errorf("escapes missing:\n%s", md)
+	}
+}
+
+func TestMarkdownCellLimit(t *testing.T) {
+	md := Markdown([]Row{row(strings.Repeat("é", 500), VerdictOK, 1, 1, 1)}, DefaultOptions(), 11)
+	if strings.Count(md, "é") != 120 || !strings.Contains(md, "...") {
+		t.Errorf("cell not cut:\n%s", md)
+	}
+}

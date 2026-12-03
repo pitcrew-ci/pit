@@ -278,6 +278,19 @@ func readGitHub(ctx context.Context, f lapsFlags, version string, getenv func(st
 		base = getenv("GITHUB_API_URL")
 	}
 	g := laps.GitHub{BaseURL: base, Token: token, Version: version, HTTP: &http.Client{}, CacheDir: fetch.CacheDir(getenv)}
+	if f.branch == "" {
+		if f.failOnRegression {
+			b, err := g.DefaultBranch(ctx, f.repo)
+			if err != nil {
+				return fmt.Errorf("cannot get the default branch (use --branch): %w", err)
+			}
+			f.branch = b
+			warn("no --branch: using the default branch %s", b)
+		} else {
+			warn("no --branch: the runs of all branches and of pull requests are in the baseline; use --branch")
+		}
+	}
+	matched := 0
 	n := f.runs + f.recent
 	if f.current {
 		n--
@@ -285,6 +298,13 @@ func readGitHub(ctx context.Context, f lapsFlags, version string, getenv func(st
 	runs, err := g.Runs(ctx, f.repo, f.workflow, f.branch, n)
 	if err != nil {
 		return err
+	}
+	if len(runs) > 0 {
+		defer func() {
+			if matched == 0 {
+				warn("no artifact name starts with %q; use --artifact-prefix when the action has another results-name", f.artifactPrefix)
+			}
+		}()
 	}
 	for _, r := range runs {
 		if r.Conclusion != "success" && !f.includeFailed {
@@ -306,6 +326,7 @@ func readGitHub(ctx context.Context, f lapsFlags, version string, getenv func(st
 			if !strings.HasPrefix(a.Name, f.artifactPrefix) {
 				continue
 			}
+			matched++
 			p, err := g.Results(ctx, f.repo, a)
 			if err != nil {
 				warn("run %d, artifact %s: %s", r.ID, a.Name, err)
@@ -315,7 +336,7 @@ func readGitHub(ctx context.Context, f lapsFlags, version string, getenv func(st
 				}
 				continue
 			}
-			bs, _, err := otlpout.ReadFile(p)
+			bs, err := laps.ReadResults(p)
 			if err != nil {
 				warn("run %d, artifact %s: %s", r.ID, a.Name, err)
 				continue

@@ -129,10 +129,40 @@ func trimFloat(f float64) string {
 	return fmt.Sprintf("%g", f)
 }
 
-// esc makes a table cell safe. It is a copy of the function in the report package.
+const maxCellRunes = 120
+
+// esc makes text safe for a table cell. Step names come from artifact data that
+// a fork can write, so the text is untrusted. The function cuts the text to 120
+// characters, changes control characters to spaces, and escapes the characters
+// that Markdown or HTML can read as markup.
 func esc(s string) string {
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return strings.ReplaceAll(s, "\n", " ")
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if n >= maxCellRunes {
+			b.WriteString("...")
+			break
+		}
+		n++
+		switch {
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == '\u2028' || r == '\u2029':
+			b.WriteByte(' ')
+		case r == '<':
+			b.WriteString("&lt;")
+		case r == '>':
+			b.WriteString("&gt;")
+		case r == '&':
+			b.WriteString("&amp;")
+		case r == '@':
+			b.WriteString("&#64;")
+		case strings.ContainsRune("\\`*_[]|!~#", r):
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 type jsonOptions struct {

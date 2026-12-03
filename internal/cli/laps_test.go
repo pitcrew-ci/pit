@@ -244,6 +244,7 @@ type fakeAPI struct {
 	srv       *httptest.Server
 	downloads atomic.Int32
 	auth      atomic.Value
+	query     atomic.Value
 }
 
 // newFakeAPI serves runs 1..nRuns (newest first). Run expiredRun has an expired artifact.
@@ -254,6 +255,7 @@ func newFakeAPI(t *testing.T, nRuns, expiredRun, failedRun int) *fakeAPI {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/o/r/actions/runs", func(w http.ResponseWriter, r *http.Request) {
 		f.auth.Store(r.Header.Get("Authorization"))
+		f.query.Store(r.URL.RawQuery)
 		var items []string
 		for i := 1; i <= nRuns; i++ {
 			c := "success"
@@ -263,6 +265,9 @@ func newFakeAPI(t *testing.T, nRuns, expiredRun, failedRun int) *fakeAPI {
 			items = append(items, fmt.Sprintf(`{"id":%d,"head_branch":"main","conclusion":%q,"created_at":"2026-12-01T10:00:00Z"}`, i, c))
 		}
 		_, _ = fmt.Fprintf(w, `{"workflow_runs":[%s]}`, strings.Join(items, ","))
+	})
+	mux.HandleFunc("/repos/o/r", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"default_branch":"trunk"}`))
 	})
 	mux.HandleFunc("/repos/o/r/actions/runs/", func(w http.ResponseWriter, r *http.Request) {
 		var id int
@@ -383,5 +388,44 @@ func TestLapsTokenNotPrinted(t *testing.T) {
 	}
 	if strings.Contains(stdout+stderr, "super-secret-token") {
 		t.Errorf("token printed:\n%s\n%s", stdout, stderr)
+	}
+}
+
+func TestLapsBranchDefault(t *testing.T) {
+	lapsEnv(t)
+	t.Setenv("GITHUB_TOKEN", "tok")
+	f := newFakeAPI(t, 2, 0, 0)
+	_, stderr, code := runLapsCmd(t, "--github", "--repo", "o/r", "--fail-on-regression")
+	if code != 0 || !strings.Contains(stderr, "using the default branch trunk") || !strings.Contains(f.query.Load().(string), "branch=trunk") {
+		t.Fatalf("exit %d, query %v\n%s", code, f.query.Load(), stderr)
+	}
+	_, stderr, _ = runLapsCmd(t, "--github", "--repo", "o/r")
+	if !strings.Contains(stderr, "no --branch") || strings.Contains(f.query.Load().(string), "branch=") {
+		t.Errorf("without the flag: query %v\n%s", f.query.Load(), stderr)
+	}
+	_, stderr, _ = runLapsCmd(t, "--github", "--repo", "o/r", "--branch", "main")
+	if strings.Contains(stderr, "no --branch") || !strings.Contains(f.query.Load().(string), "branch=main") {
+		t.Errorf("with --branch: query %v\n%s", f.query.Load(), stderr)
+	}
+}
+
+func TestLapsPrefixHint(t *testing.T) {
+	lapsEnv(t)
+	t.Setenv("GITHUB_TOKEN", "tok")
+	f := newFakeAPI(t, 2, 0, 0)
+	_, stderr, code := runLapsCmd(t, "--github", "--repo", "o/r", "--branch", "main", "--artifact-prefix", "custom-")
+	if code != 1 || !strings.Contains(stderr, `"custom-"`) || !strings.Contains(stderr, "--artifact-prefix") || f.downloads.Load() != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr)
+	}
+}
+
+func TestLapsLongLineSkipped(t *testing.T) {
+	lapsEnv(t)
+	dir := writeHistory(t, 6, 10, 10)
+	big := filepath.Join(dir, "big.otlp.jsonl")
+	must(t, os.WriteFile(big, bytes.Repeat([]byte("x"), 2<<20), 0o600))
+	stdout, stderr, code := runLapsCmd(t, "--from", dir)
+	if code != 0 || !strings.Contains(stderr, "big.otlp.jsonl") || !strings.Contains(stdout, "| test |") {
+		t.Fatalf("exit %d\n%s\n%s", code, stdout, stderr)
 	}
 }
