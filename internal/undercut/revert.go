@@ -23,6 +23,7 @@ const manifestVersion = 1
 const (
 	changeUnmask = "unmask" // Target is a unit of HygieneUnits
 	changeUmount = "umount" // Target is a directory with a tmpfs of pit
+	changeRmdir  = "rmdir"  // Target is a mount point that pit made
 )
 
 // Change is one host change that pit made and that --revert can undo.
@@ -235,6 +236,8 @@ func revertOne(ctx context.Context, x Exec, ch Change) Result {
 			return Result{"revert_unmask", "failed", "unmasked " + ch.Target + ", but it did not start"}
 		}
 		return Result{"revert_unmask", "applied", "unmasked and started " + ch.Target}
+	case changeRmdir:
+		return revertRmdir(ch.Target)
 	case changeUmount:
 		if !filepath.IsAbs(ch.Target) || filepath.Clean(ch.Target) != ch.Target {
 			return Result{"revert_umount", "skipped", "entry dropped: " + quoteTarget(ch.Target) + " is not a clean absolute path"}
@@ -253,6 +256,33 @@ func revertOne(ctx context.Context, x Exec, ch Change) Result {
 		return Result{"revert_umount", "applied", "unmounted " + target}
 	}
 	return Result{"revert", "skipped", "entry dropped: unknown kind " + quoteTarget(ch.Kind)}
+}
+
+// revertRmdir removes a mount point that pit made. The manifest holds this
+// entry only for a folder that did not exist before pit made it. The entry
+// is older than the umount entry, so Revert runs it after the umount. It
+// removes only an empty folder of the calling user that has no mount.
+func revertRmdir(target string) Result {
+	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
+		return Result{"revert_rmdir", "skipped", "entry dropped: " + quoteTarget(target) + " is not a clean absolute path"}
+	}
+	fi, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return Result{"revert_rmdir", "skipped", target + " is already gone"}
+	}
+	if err != nil {
+		return Result{"revert_rmdir", "failed", "cannot read " + target}
+	}
+	if !fi.IsDir() || !ownedByMe(fi) {
+		return Result{"revert_rmdir", "skipped", "entry dropped: " + target + " is not a folder of the calling user"}
+	}
+	if _, _, found, err := topMount(resolveDir(target)); err != nil || found {
+		return Result{"revert_rmdir", "failed", target + " is still a mount point"}
+	}
+	if err := os.Remove(target); err != nil { // fails when the folder is not empty
+		return Result{"revert_rmdir", "skipped", "kept " + target + ": " + err.Error()}
+	}
+	return Result{"revert_rmdir", "applied", "removed " + target}
 }
 
 func quoteTarget(s string) string {
