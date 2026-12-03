@@ -12,6 +12,8 @@ func applyTmpfs(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Resul
 	if runtime.GOOS != "linux" {
 		return Result{"tmpfs", "skipped", "tmpfs needs Linux"}
 	}
+	// The mount table holds resolved paths, so use one in the check, the manifest and the mount.
+	t.Dir = resolveDir(t.Dir)
 	// A second run must not stack a second tmpfs on the first one.
 	if mounted, _ := isPitTmpfs(t.Dir); mounted {
 		if err := addChange(manifest, Change{changeUmount, t.Dir}); err != nil {
@@ -21,6 +23,10 @@ func applyTmpfs(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Resul
 	}
 	if err := x.Run(ctx, "sudo", "-n", "mkdir", "-p", "--", t.Dir); err != nil {
 		return Result{"tmpfs", "skipped", "no root access: sudo -n failed for " + t.Dir}
+	}
+	t.Dir = resolveDir(t.Dir) // mkdir can have made a new directory
+	if mounted, _ := isPitTmpfs(t.Dir); mounted {
+		return Result{"tmpfs", "applied", t.Dir + " is already mounted"}
 	}
 	if err := addChange(manifest, Change{changeUmount, t.Dir}); err != nil {
 		return Result{"tmpfs", "failed", "cannot write the revert manifest: " + err.Error()}

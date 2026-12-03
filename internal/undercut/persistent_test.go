@@ -189,8 +189,8 @@ func TestRevertOrderAndIdempotence(t *testing.T) {
 	}
 	// Newest first: the units in reverse order, then the tmpfs.
 	want := []string{
-		"sudo -n systemctl unmask -- snapd.service", "sudo -n systemctl start -- snapd.service",
-		"sudo -n systemctl unmask -- apt-daily.timer", "sudo -n systemctl start -- apt-daily.timer",
+		"sudo -n systemctl unmask --runtime -- snapd.service", "sudo -n systemctl start -- snapd.service",
+		"sudo -n systemctl unmask --runtime -- apt-daily.timer", "sudo -n systemctl start -- apt-daily.timer",
 		"sudo -n umount -- /x",
 	}
 	if !reflect.DeepEqual(rx.calls, want) {
@@ -444,5 +444,69 @@ func TestNosyncRunnerOSStillWins(t *testing.T) {
 	}
 	if r := find(res, "nosync"); r == nil || r.Result != "skipped" {
 		t.Fatalf("nosync = %+v", r)
+	}
+}
+
+func TestRevertKeepsAnEntryWhenTheUnitDoesNotStart(t *testing.T) {
+	setup(t, false)
+	writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"unmask","target":"snapd.service"}]}`, 0o600)
+	rx := &fakeExec{failPref: []string{"sudo -n systemctl start"}}
+	res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+	if err == nil || len(res) != 1 || res[0].Result != "failed" {
+		t.Fatalf("err = %v, results = %+v", err, res)
+	}
+	want := []string{"sudo -n systemctl unmask --runtime -- snapd.service", "sudo -n systemctl start -- snapd.service"}
+	if !reflect.DeepEqual(rx.calls, want) {
+		t.Errorf("calls = %v", rx.calls)
+	}
+	if _, err := os.Stat(stateManifest()); err != nil {
+		t.Errorf("entry must stay: %v", err)
+	}
+}
+
+func TestParseTmpfsCleansTheDirectory(t *testing.T) {
+	s, err := ParseTmpfs("/var/lib/db//:1g")
+	if err != nil || s.Dir != "/var/lib/db" {
+		t.Fatalf("%+v, %v", s, err)
+	}
+}
+
+func TestTmpfsThroughASymlinkUsesTheResolvedPath(t *testing.T) {
+	setup(t, false)
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symlink: ", err)
+	}
+	resolved, _ := filepath.EvalSymlinks(real)
+	writeMountInfo(t)
+	x := &fakeExec{}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{link + "/", 64}}, AllowPersistent: true}
+	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"sudo -n mkdir -p -- " + resolved,
+		"sudo -n mount -t tmpfs -o size=64m,mode=1777 pit-undercut " + resolved,
+	}
+	if !reflect.DeepEqual(x.calls, want) {
+		t.Errorf("calls = %v", x.calls)
+	}
+	// The mount table has the resolved path: revert must find it, also from the link.
+	writeMountInfo(t, mountLine(resolved, "tmpfs", "pit-undercut"))
+	rx := &fakeExec{}
+	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rx.calls, []string{"sudo -n umount -- " + resolved}) {
+		t.Errorf("revert calls = %v", rx.calls)
+	}
+	// A second run with the pit tmpfs in place does nothing.
+	x2 := &fakeExec{}
+	if _, err := Run(context.Background(), ci.Context{}, o, x2, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(x2.calls) != 0 {
+		t.Errorf("second run stacked a mount: %v", x2.calls)
 	}
 }

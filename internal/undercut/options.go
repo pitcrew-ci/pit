@@ -6,6 +6,7 @@ package undercut
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -63,5 +64,5 @@ func ParseTmpfs(s string) (TmpfsSpec, error) {
 	if !strings.HasPrefix(dir, "/") {
 		return TmpfsSpec{}, fmt.Errorf("--tmpfs %q: DIR must be an absolute path", s)
 	}
-	return TmpfsSpec{Dir: dir, SizeMB: n * mult}, nil
+	return TmpfsSpec{Dir: filepath.Clean(dir), SizeMB: n * mult}, nil
 }

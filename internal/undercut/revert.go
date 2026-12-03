@@ -226,29 +226,31 @@ func revertOne(ctx context.Context, x Exec, ch Change) Result {
 		if !validUnit(ch.Target) {
 			return Result{"revert_unmask", "skipped", "entry dropped: " + quoteTarget(ch.Target) + " is not a unit that pit masks"}
 		}
-		if err := x.Run(ctx, "sudo", "-n", "systemctl", "unmask", "--", ch.Target); err != nil {
+		if err := x.Run(ctx, "sudo", "-n", "systemctl", "unmask", "--runtime", "--", ch.Target); err != nil {
 			return Result{"revert_unmask", "failed", "could not unmask " + ch.Target}
 		}
-		// The unit ran before pit stopped it, so start it again. A start failure is not fatal.
+		// The unit ran before pit stopped it, so start it again. A unit that
+		// does not start is not reverted: keep the entry for a retry.
 		if err := x.Run(ctx, "sudo", "-n", "systemctl", "start", "--", ch.Target); err != nil {
-			return Result{"revert_unmask", "applied", "unmasked " + ch.Target + "; it did not start"}
+			return Result{"revert_unmask", "failed", "unmasked " + ch.Target + ", but it did not start"}
 		}
 		return Result{"revert_unmask", "applied", "unmasked and started " + ch.Target}
 	case changeUmount:
 		if !filepath.IsAbs(ch.Target) || filepath.Clean(ch.Target) != ch.Target {
 			return Result{"revert_umount", "skipped", "entry dropped: " + quoteTarget(ch.Target) + " is not a clean absolute path"}
 		}
-		mine, err := isPitTmpfs(ch.Target)
+		target := resolveDir(ch.Target)
+		mine, err := isPitTmpfs(target)
 		if err != nil {
 			return Result{"revert_umount", "failed", "cannot read the mount table"}
 		}
 		if !mine {
-			return Result{"revert_umount", "skipped", ch.Target + " has no tmpfs of pit"}
+			return Result{"revert_umount", "skipped", target + " has no tmpfs of pit"}
 		}
-		if err := x.Run(ctx, "sudo", "-n", "umount", "--", ch.Target); err != nil {
-			return Result{"revert_umount", "failed", "could not unmount " + ch.Target}
+		if err := x.Run(ctx, "sudo", "-n", "umount", "--", target); err != nil {
+			return Result{"revert_umount", "failed", "could not unmount " + target}
 		}
-		return Result{"revert_umount", "applied", "unmounted " + ch.Target}
+		return Result{"revert_umount", "applied", "unmounted " + target}
 	}
 	return Result{"revert", "skipped", "entry dropped: unknown kind " + quoteTarget(ch.Kind)}
 }
@@ -264,4 +266,14 @@ func quoteTarget(s string) string {
 		s = s[:60] + "..."
 	}
 	return fmt.Sprintf("%q", s)
+}
+
+// resolveDir returns the clean path of dir with symbolic links resolved. The
+// mount table holds resolved paths. When the resolve fails, it returns the clean path.
+func resolveDir(dir string) string {
+	dir = filepath.Clean(dir)
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		return r
+	}
+	return dir
 }
