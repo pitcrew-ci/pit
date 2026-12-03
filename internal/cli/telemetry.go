@@ -99,7 +99,7 @@ func runTelemetry(cmd *cobra.Command, c ci.Context, version string, diskTest, ne
 	for _, f := range findings {
 		fmt.Fprintf(cmd.ErrOrStderr(), "pit telemetry: %s %s: %s\n", f.Severity, f.Check, f.Message)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "pit telemetry: recorded %s, %d findings\n", path, len(findings))
+	fmt.Fprintf(cmd.OutOrStdout(), "pit telemetry: recorded %s, %d findings\n", ci.Scrub(path, os.Getenv), len(findings))
 	return nil
 }
 

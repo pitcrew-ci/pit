@@ -4,134 +4,276 @@ package telemetry
 
 import (
 	"os"
-	"os/user"
-	"regexp"
-	"strings"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
-// Test hooks for the host name and the user name.
-var (
-	hostnameFn = os.Hostname
-	userFn     = func() string {
-		if u, err := user.Current(); err == nil {
-			return u.Username
-		}
-		return ""
-	}
-)
+// The snapshot keeps only the values that this list names. Everything else is
+// dropped, so a new probe key stays out of the results until someone adds it
+// here.
 
-var (
-	hostKeys    = map[string]bool{"hostname": true, "host_name": true, "nodename": true, "fqdn": true}
-	netKeyRegex = regexp.MustCompile(`(?i)(search|dns|nameserver|mac|addr|^ip)`)
-)
+type section func(in map[string]any, f func(string) string) any
 
-// Sanitize returns a copy of the probe data without private values. It drops
-// the env section, the identity keys of the runner section, the address and
-// DNS data of the network section, and every host name key. Then it scrubs
-// every remaining string and replaces the host name and the user name.
+var keepSections = map[string]section{
+	"meta": keys("schema", "probe_version", "platform", "label", "start_utc", "start_ms", "os_kind",
+		"runner_os", "runner_arch", "runner_environment", "image_os", "image_version"),
+	"timing": nonStrings,
+	"os": keys("kernel_name", "kernel_release", "kernel_version", "machine", "id", "version_id",
+		"pretty_name", "pid1", "page_size", "build"),
+	"cpu":     scalars,
+	"memory":  scalars, // the swaps list (device paths) is not a scalar
+	"cgroup":  cgroup,
+	"disk":    disk,
+	"tmpfs":   tmpfs,
+	"network": network,
+	"virt": keys("vm", "container", "dmi_sys_vendor", "dmi_product_name", "dev_kvm", "dev_kvm_rw",
+		"kvm_nested_param", "dockerenv", "containerenv", "xen", "hv_vmm_present"),
+	"gpu": gpu,
+	"containers": keys("docker_client", "docker_server", "storage_driver", "cgroup_driver", "cgroup_version",
+		"docker_log_driver", "docker_userland_proxy", "ncpu", "mem_mb", "images", "containers",
+		"security_options", "buildx", "compose", "docker-compose", "podman", "buildah", "skopeo",
+		"containerd", "runc", "crun", "nerdctl", "qemu-img", "binfmt_qemu"),
+	"toolchains": scalars,
+	"packages":   keys("dpkg", "rpm", "apk", "apt_timers_active"),
+	"clock":      keys("clocksource", "ntp_synchronized"),
+	"probe":      probeInfo,
+}
+
+// Sanitize returns a copy of the probe data that holds only the allowed values.
+// It runs ci.Scrub on every kept string.
 func Sanitize(probe map[string]any) map[string]any {
+	f := func(s string) string { return ci.Scrub(s, os.Getenv) }
 	out := map[string]any{}
-	for k, v := range probe {
-		if k == "env" {
+	for _, k := range []string{"schema", "probe_version"} {
+		if v, ok := probe[k]; ok {
+			out[k] = scrubValue(v, f)
+		}
+	}
+	for name, rule := range keepSections {
+		in, ok := probe[name].(map[string]any)
+		if !ok {
 			continue
 		}
-		out[k] = v
-	}
-	if r, ok := out["runner"].(map[string]any); ok {
-		cp := map[string]any{}
-		for k, v := range r {
-			switch k {
-			case "user", "uid", "groups", "home", "shell", "work_dir", "root":
-				continue
-			}
-			if strings.Contains(strings.ToLower(k), "workspace") {
-				if _, isStr := v.(string); isStr {
-					continue
-				}
-			}
-			cp[k] = v
+		if v := rule(in, f); v != nil {
+			out[name] = v
 		}
-		out["runner"] = cp
 	}
-	if n, ok := out["network"].(map[string]any); ok {
-		out["network"] = dropNetwork(n)
-	}
-	repl := replacer()
-	return clean(out, repl).(map[string]any)
+	return out
 }
 
-func dropNetwork(v any) any {
+func scrubValue(v any, f func(string) string) any {
 	switch t := v.(type) {
-	case map[string]any:
-		cp := map[string]any{}
-		for k, e := range t {
-			if netKeyRegex.MatchString(k) {
-				if _, isBool := e.(bool); !isBool {
-					continue
-				}
-			}
-			cp[k] = dropNetwork(e)
-		}
-		return cp
-	case []any:
-		cp := make([]any, len(t))
-		for i, e := range t {
-			cp[i] = dropNetwork(e)
-		}
-		return cp
-	}
-	return v
-}
-
-func replacer() func(string) string {
-	var res []*regexp.Regexp
-	var with []string
-	add := func(name, to string) {
-		if name == "" {
-			return
-		}
-		res = append(res, regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(name)+`\b`))
-		with = append(with, to)
-	}
-	if h, err := hostnameFn(); err == nil {
-		add(h, "<host>")
-		if i := strings.Index(h, "."); i > 0 {
-			add(h[:i], "<host>")
-		}
-	}
-	if u := userFn(); u != "root" {
-		add(u, "<user>")
-	}
-	return func(s string) string {
-		s = ci.Scrub(s, os.Getenv)
-		for i, re := range res {
-			s = re.ReplaceAllString(s, with[i])
-		}
-		return s
-	}
-}
-
-func clean(v any, f func(string) string) any {
-	switch t := v.(type) {
-	case map[string]any:
-		cp := map[string]any{}
-		for k, e := range t {
-			if hostKeys[strings.ToLower(k)] {
-				continue
-			}
-			cp[k] = clean(e, f)
-		}
-		return cp
-	case []any:
-		cp := make([]any, len(t))
-		for i, e := range t {
-			cp[i] = clean(e, f)
-		}
-		return cp
 	case string:
 		return f(t)
+	case []any:
+		cp := make([]any, 0, len(t))
+		for _, e := range t {
+			if s, ok := e.(string); ok {
+				cp = append(cp, f(s))
+			} else if isScalar(e) {
+				cp = append(cp, e)
+			}
+		}
+		return cp
 	}
-	return v
+	if isScalar(v) {
+		return v
+	}
+	return nil
+}
+
+func isScalar(v any) bool {
+	switch v.(type) {
+	case nil, bool, string:
+		return true
+	}
+	return isNumber(v)
+}
+
+func isNumber(v any) bool {
+	switch v.(type) {
+	case float64, int, int64:
+		return true
+	}
+	_, ok := v.(interface{ Float64() (float64, error) })
+	return ok
+}
+
+// keys keeps the named keys. A list of strings is kept; an object is dropped.
+func keys(names ...string) section {
+	set := map[string]bool{}
+	for _, n := range names {
+		set[n] = true
+	}
+	return func(in map[string]any, f func(string) string) any {
+		out := map[string]any{}
+		for k, v := range in {
+			if !set[k] {
+				continue
+			}
+			if sv := scrubValue(v, f); sv != nil || v == nil {
+				out[k] = sv
+			}
+		}
+		return out
+	}
+}
+
+// scalars keeps every string, number and bool, and drops lists and objects.
+func scalars(in map[string]any, f func(string) string) any {
+	out := map[string]any{}
+	for k, v := range in {
+		if _, isList := v.([]any); isList {
+			continue
+		}
+		if sv := scrubValue(v, f); sv != nil || v == nil {
+			out[k] = sv
+		}
+	}
+	return out
+}
+
+// nonStrings keeps numbers, bools and null.
+func nonStrings(in map[string]any, _ func(string) string) any {
+	out := map[string]any{}
+	for k, v := range in {
+		if _, isStr := v.(string); isStr {
+			continue
+		}
+		if isScalar(v) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func cgroup(in map[string]any, f func(string) string) any {
+	out := map[string]any{}
+	for k, v := range in {
+		if k == "path" || k == "cpuset_effective" {
+			continue
+		}
+		if _, isList := v.([]any); isList {
+			continue
+		}
+		if sv := scrubValue(v, f); sv != nil || v == nil {
+			out[k] = sv
+		}
+	}
+	return out
+}
+
+var wellKnownMounts = map[string]bool{"/": true, "/tmp": true, "/var/lib/docker": true, "/mnt": true}
+
+func mountLabel(path string) string {
+	if wellKnownMounts[path] {
+		return path
+	}
+	if ws := os.Getenv("GITHUB_WORKSPACE"); ws != "" && path == ws {
+		return "workspace"
+	}
+	if rt := os.Getenv("RUNNER_TEMP"); rt != "" && path == rt {
+		return "runner_temp"
+	}
+	return "other"
+}
+
+func objects(v any) []map[string]any {
+	l, _ := v.([]any)
+	var out []map[string]any
+	for _, e := range l {
+		if m, ok := e.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func pick(m map[string]any, names ...string) map[string]any {
+	out := map[string]any{}
+	for _, n := range names {
+		if v, ok := m[n]; ok && (v == nil || isNumber(v) || isScalar(v)) {
+			if s, isStr := v.(string); isStr {
+				v = ci.Scrub(s, os.Getenv)
+			}
+			out[n] = v
+		}
+	}
+	return out
+}
+
+func disk(in map[string]any, f func(string) string) any {
+	out := map[string]any{}
+	var fss []any
+	for _, m := range objects(in["filesystems"]) {
+		e := pick(m, "fstype", "size_mb", "used_mb", "avail_mb", "used_pct")
+		p, _ := m["path"].(string)
+		e["mount"] = mountLabel(p)
+		fss = append(fss, e)
+	}
+	if fss != nil {
+		out["filesystems"] = fss
+	}
+	var bds []any
+	for _, m := range objects(in["block_devices"]) {
+		bds = append(bds, pick(m, "size_mb", "rotational", "scheduler", "driver", "model"))
+	}
+	if bds != nil {
+		out["block_devices"] = bds
+	}
+	return out
+}
+
+func tmpfs(in map[string]any, f func(string) string) any {
+	out := pick(in, "tmp_fstype", "dev_shm_mb")
+	var ms []any
+	for _, m := range objects(in["mounts"]) {
+		ms = append(ms, pick(m, "size_mb"))
+	}
+	if ms != nil {
+		out["mounts"] = ms
+	}
+	return out
+}
+
+func network(in map[string]any, f func(string) string) any {
+	out := pick(in, "default_mtu", "ipv6_global_address", "ipv6_default_route", "resolv_ndots",
+		"http_proxy_set", "https_proxy_set", "no_proxy_set")
+	var ifs []any
+	for _, m := range objects(in["interfaces"]) {
+		ifs = append(ifs, pick(m, "mtu", "speed_mbps"))
+	}
+	if ifs != nil {
+		out["interfaces"] = ifs
+	}
+	return out
+}
+
+func gpu(in map[string]any, f func(string) string) any {
+	out := pick(in, "nvidia_smi", "macos_gpu", "dev_nvidia0", "dri_render_nodes")
+	if l, ok := in["pci"].([]any); ok {
+		out["pci"] = scrubValue(l, f)
+	}
+	return out
+}
+
+func probeInfo(in map[string]any, f func(string) string) any {
+	out := pick(in, "total_ms", "redactions")
+	if s, ok := in["section_ms"].(map[string]any); ok {
+		cp := map[string]any{}
+		for k, v := range s {
+			if isNumber(v) {
+				cp[k] = v
+			}
+		}
+		out["section_ms"] = cp
+	}
+	if e, ok := in["errors"].(map[string]any); ok {
+		cp := map[string]any{}
+		for k := range e {
+			cp[k] = "error"
+		}
+		out["errors"] = cp
+	}
+	return out
 }

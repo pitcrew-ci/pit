@@ -21,7 +21,11 @@ func Run(ctx context.Context, c ci.Context, probePath string, args []string) (st
 		return "", err
 	}
 	before := listJSON(dir)
-	full := append([]string{probePath, "--out", dir}, args...)
+	platform := os.Getenv("RUNNER_ENVIRONMENT")
+	if platform == "" {
+		platform = "local"
+	}
+	full := append([]string{probePath, "--out", dir, "--label", "pit", "--platform", platform}, args...)
 	cmd := exec.CommandContext(ctx, "bash", full...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {

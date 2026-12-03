@@ -84,3 +84,17 @@ func TestProductionNote(t *testing.T) {
 		}
 	}
 }
+
+func TestJavaOptsVariable(t *testing.T) {
+	os, _ := Get("opensearch", "")
+	if _, ok := os.Env["OPENSEARCH_JAVA_OPTS"]; !ok {
+		t.Fatal("opensearch needs OPENSEARCH_JAVA_OPTS")
+	}
+	if _, ok := os.Env["ES_JAVA_OPTS"]; ok {
+		t.Fatal("opensearch must not use ES_JAVA_OPTS")
+	}
+	es, _ := Get("elasticsearch", "")
+	if es.Env["ES_JAVA_OPTS"] != os.Env["OPENSEARCH_JAVA_OPTS"] {
+		t.Fatal("elasticsearch keeps ES_JAVA_OPTS with the same value")
+	}
+}
