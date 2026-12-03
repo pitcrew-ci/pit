@@ -211,3 +211,14 @@ func TestGarageStillHasOtherCommands(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestHelperCommand(t *testing.T) {
+	err, out, _ := runPit(t, "garage", "pg-template", "helper", "jest")
+	if err != nil || !strings.Contains(out, "PIT_PG_TEMPLATE") {
+		t.Errorf("%v", err)
+	}
+	err, _, _ = runPit(t, "garage", "pg-template", "helper", "rspec")
+	if ExitCode(err) != 2 {
+		t.Errorf("code %d", ExitCode(err))
+	}
+}

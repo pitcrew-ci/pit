@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
 	"github.com/pitcrew-ci/pit/internal/pgtemplate"
@@ -310,6 +311,20 @@ func newPgTemplateCmd(version string) *cobra.Command {
 	}
 	drop.Flags().BoolVar(&clonesOnly, "clones-only", false, "keep the template database")
 
-	root.AddCommand(create, clone, drop)
+	helper := &cobra.Command{
+		Use:   "helper NAME",
+		Short: "Print a helper file for a test framework (" + strings.Join(pgtemplate.HelperNames(), ", ") + ").",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			s, err := pgtemplate.Helper(args[0])
+			if err != nil {
+				return usageErr(err)
+			}
+			fmt.Fprint(cmd.OutOrStdout(), s)
+			return nil
+		},
+	}
+
+	root.AddCommand(create, clone, drop, helper)
 	return root
 }
