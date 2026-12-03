@@ -151,3 +151,47 @@ func TestAllFormatsUseVersionAwareTmpfs(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionValidation(t *testing.T) {
+	for _, bad := range []string{"17 --privileged", "17;x", "-x", ".1", strings.Repeat("a", 129), "a:b", "a/b"} {
+		if _, err := Get("postgres", bad); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+	for _, ok := range []string{"17", "17.6-bookworm", "18-alpine", "v1_2", strings.Repeat("a", 128)} {
+		if _, err := Get("postgres", ok); err != nil {
+			t.Fatalf("%q: %v", ok, err)
+		}
+	}
+}
+
+func TestServicesHostPort(t *testing.T) {
+	_, d := services(t, "postgres", "17", ServicesOptions{HostPort: 15432})
+	if d.Services["postgres"].Ports[0] != "15432:5432" {
+		t.Fatal(d.Services["postgres"].Ports)
+	}
+	out, d := services(t, "postgres", "17", ServicesOptions{NoPorts: true})
+	if len(d.Services["postgres"].Ports) != 0 || strings.Contains(out, "ports:") {
+		t.Fatal(out)
+	}
+	p, _ := Get("postgres", "17")
+	if _, err := Services(p, ServicesOptions{HostPort: 70000}); err == nil {
+		t.Fatal("bad port accepted")
+	}
+}
+
+func TestServicesDBUser(t *testing.T) {
+	_, d := services(t, "postgres", "17", ServicesOptions{DBUser: "app"})
+	s := d.Services["postgres"]
+	if s.Env["POSTGRES_USER"] != "app" || !strings.Contains(s.Options, `"pg_isready -U app"`) {
+		t.Fatalf("%+v", s)
+	}
+	_, d = services(t, "postgres", "17", ServicesOptions{})
+	if _, ok := d.Services["postgres"].Env["POSTGRES_USER"]; ok {
+		t.Fatal("POSTGRES_USER set for the default user")
+	}
+	p, _ := Get("postgres", "17")
+	if _, err := Services(p, ServicesOptions{DBUser: "a b; x"}); err == nil {
+		t.Fatal("bad user accepted")
+	}
+}

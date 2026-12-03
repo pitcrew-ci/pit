@@ -6,6 +6,7 @@ package garage
 import (
 	_ "embed"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -55,6 +56,8 @@ func Names() []string {
 	return out
 }
 
+var versionRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+
 // Get returns a preset. A non-empty version is added to the image as a tag.
 func Get(name, version string) (Preset, error) {
 	m, err := load()
@@ -66,6 +69,9 @@ func Get(name, version string) (Preset, error) {
 		return Preset{}, fmt.Errorf("unknown preset %q (known: %s)", name, strings.Join(Names(), ", "))
 	}
 	if version != "" {
+		if !versionRe.MatchString(version) {
+			return Preset{}, fmt.Errorf("invalid version %q (use the characters A-Z a-z 0-9 . _ - and at most 128 of them)", version)
+		}
 		p.Image += ":" + version
 	}
 	return p, nil

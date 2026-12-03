@@ -28,6 +28,9 @@ func (OSRunner) Docker(ctx context.Context, args ...string) (string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", ErrNoDocker
+		}
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
 			msg = err.Error()
@@ -72,6 +75,21 @@ var pgSettings = []pgSetting{
 	{"random_page_cost", "1.1"},
 }
 
+// ErrNoDocker means that the docker program is not in PATH.
+var ErrNoDocker = errors.New("docker not found in PATH")
+
+// ValidContainer rejects an empty name and a name that starts with a dash.
+// Docker would read such a name as a flag.
+func ValidContainer(c string) error {
+	if c == "" {
+		return fmt.Errorf("%w: --container is empty", ErrContainer)
+	}
+	if strings.HasPrefix(c, "-") {
+		return fmt.Errorf("%w: container %q starts with a dash", ErrContainer, c)
+	}
+	return nil
+}
+
 // ErrContainer means that no container, or more than one, matches. The
 // caller must pass a container name.
 var ErrContainer = errors.New("container not found")
@@ -108,6 +126,9 @@ func FindContainer(ctx context.Context, r Runner, p Preset) (string, error) {
 func fields(s string) []string { return strings.Fields(s) }
 
 func imageRepo(image string) string {
+	for _, pre := range []string{"docker.io/library/", "docker.io/", "library/"} {
+		image = strings.TrimPrefix(image, pre)
+	}
 	if i := strings.Index(image, "@"); i >= 0 {
 		image = image[:i]
 	}
@@ -132,16 +153,23 @@ func Apply(ctx context.Context, r Runner, p Preset, o ApplyOptions) ([]Result, e
 	if o.DBUser == "" {
 		o.DBUser = "postgres"
 	}
-	if o.Container == "" {
+	if o.Container != "" {
+		if err := ValidContainer(o.Container); err != nil {
+			return nil, err
+		}
+	} else {
 		id, err := FindContainer(ctx, r, p)
 		if err != nil {
 			return nil, err
 		}
 		o.Container = id
 	}
-	out, err := r.Docker(ctx, "inspect", "-f", "{{.State.Running}}", o.Container)
+	out, err := r.Docker(ctx, "inspect", "-f", "{{.State.Running}}", "--", o.Container)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrContainer, short(err))
+		if strings.Contains(strings.ToLower(err.Error()), "no such") {
+			return nil, fmt.Errorf("%w: %s", ErrContainer, short(err))
+		}
+		return nil, err
 	}
 	if strings.TrimSpace(out) != "true" {
 		return nil, fmt.Errorf("%w: %s is not running", ErrContainer, o.Container)
@@ -172,7 +200,7 @@ func short(err error) string {
 }
 
 func psql(ctx context.Context, r Runner, o ApplyOptions, sql string) (string, error) {
-	return r.Docker(ctx, "exec", o.Container, "psql", "-U", o.DBUser, "-d", "postgres",
+	return r.Docker(ctx, "exec", "--", o.Container, "psql", "-U", o.DBUser, "-d", "postgres",
 		"-v", "ON_ERROR_STOP=1", "-tA", "-c", sql)
 }
 
@@ -223,7 +251,7 @@ func applyPostgres(ctx context.Context, r Runner, o ApplyOptions) []Result {
 		}
 	}
 	if restart {
-		if _, err := r.Docker(ctx, "restart", o.Container); err != nil {
+		if _, err := r.Docker(ctx, "restart", "--", o.Container); err != nil {
 			reason = "restart failed: " + short(err)
 			restart = false
 		} else if err := waitReady(ctx, r, o, "pg_isready", "-U", o.DBUser); err != nil {
@@ -247,19 +275,27 @@ func applyPostgres(ctx context.Context, r Runner, o ApplyOptions) []Result {
 	return res
 }
 
+// hasTmpfs reports whether the container has a tmpfs, set with --tmpfs
+// or with --mount type=tmpfs.
 func hasTmpfs(ctx context.Context, r Runner, c string) (bool, error) {
-	out, err := r.Docker(ctx, "inspect", "-f", "{{range $k, $v := .HostConfig.Tmpfs}}{{$k}} {{end}}", c)
+	const f = "{{range $k, $v := .HostConfig.Tmpfs}}tmpfs {{$k}}\n{{end}}{{range .HostConfig.Mounts}}{{.Type}} {{.Target}}\n{{end}}"
+	out, err := r.Docker(ctx, "inspect", "-f", f, "--", c)
 	if err != nil {
 		return false, err
 	}
-	return len(fields(out)) > 0, nil
+	for _, line := range strings.Split(out, "\n") {
+		if w := strings.Fields(line); len(w) > 0 && w[0] == "tmpfs" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func waitReady(ctx context.Context, r Runner, o ApplyOptions, cmd ...string) error {
 	deadline := time.Now().Add(o.Wait)
 	var last error
 	for {
-		_, last = r.Docker(ctx, append([]string{"exec", o.Container}, cmd...)...)
+		_, last = r.Docker(ctx, append([]string{"exec", "--", o.Container}, cmd...)...)
 		if last == nil {
 			return nil
 		}
@@ -277,7 +313,7 @@ const mysqlClient = `MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}" 
 
 func applyMySQL(ctx context.Context, r Runner, o ApplyOptions) []Result {
 	sql := func(q string) error {
-		_, err := r.Docker(ctx, "exec", o.Container, "sh", "-c", mysqlClient, "sh", q)
+		_, err := r.Docker(ctx, "exec", "--", o.Container, "sh", "-c", mysqlClient, "sh", q)
 		return err
 	}
 	var res []Result
@@ -301,7 +337,7 @@ func applyMySQL(ctx context.Context, r Runner, o ApplyOptions) []Result {
 func applyRedis(ctx context.Context, r Runner, o ApplyOptions) []Result {
 	// redis-cli can exit 0 after an error reply, so the reply must be OK.
 	cli := func(args ...string) error {
-		a := append([]string{"exec", o.Container, "sh", "-c", `exec "$(command -v valkey-cli || command -v redis-cli)" "$@"`, "sh"}, args...)
+		a := append([]string{"exec", "--", o.Container, "sh", "-c", `exec "$(command -v valkey-cli || command -v redis-cli)" "$@"`, "sh"}, args...)
 		out, err := r.Docker(ctx, a...)
 		if err == nil && strings.TrimSpace(out) != "OK" {
 			err = fmt.Errorf("reply: %s", strings.TrimSpace(out))

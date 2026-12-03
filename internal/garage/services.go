@@ -24,7 +24,12 @@ var tmpfsSizeRe = regexp.MustCompile(`^[1-9][0-9]*[kKmMgG]?$`)
 type ServicesOptions struct {
 	TmpfsSize string // for example 1g; empty means DefaultTmpfsSize
 	NoTmpfs   bool   // do not add --tmpfs
+	HostPort  int    // host port; 0 means the port of the container
+	NoPorts   bool   // leave out ports
+	DBUser    string // PostgreSQL user; empty means postgres
 }
+
+var dbUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
 // serviceSpec holds the facts that a services entry needs and that the
 // preset file does not hold.
@@ -116,6 +121,20 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	if !tmpfsSizeRe.MatchString(size) {
 		return "", fmt.Errorf("invalid tmpfs size %q (use a number with k, m or g, for example 1g)", size)
 	}
+	user := o.DBUser
+	if user == "" {
+		user = "postgres"
+	}
+	if !dbUserRe.MatchString(user) {
+		return "", fmt.Errorf("invalid db user %q", o.DBUser)
+	}
+	if o.HostPort < 0 || o.HostPort > 65535 {
+		return "", fmt.Errorf("invalid host port %d", o.HostPort)
+	}
+	health := spec.Health
+	if p.Name == "postgres" {
+		health = "pg_isready -U " + user
+	}
 	var sb strings.Builder
 	for _, n := range p.Notes {
 		sb.WriteString("# " + n + "\n")
@@ -136,6 +155,9 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	for k, v := range spec.Env {
 		env[k] = v
 	}
+	if p.Name == "postgres" && user != "postgres" {
+		env["POSTGRES_USER"] = user
+	}
 	img, err := scalar(p.Image)
 	if err != nil {
 		return "", err
@@ -155,7 +177,13 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 			sb.WriteString("      " + ks + ": " + vs + "\n")
 		}
 	}
-	sb.WriteString(fmt.Sprintf("    ports:\n      - \"%d:%d\"\n", spec.Port, spec.Port))
+	if !o.NoPorts {
+		host := o.HostPort
+		if host == 0 {
+			host = spec.Port
+		}
+		sb.WriteString(fmt.Sprintf("    ports:\n      - \"%d:%d\"\n", host, spec.Port))
+	}
 	var opts []string
 	if !o.NoTmpfs {
 		for _, d := range TmpfsDirs(p) {
@@ -163,7 +191,7 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 		}
 	}
 	opts = append(opts,
-		"--health-cmd "+optArg(spec.Health),
+		"--health-cmd "+optArg(health),
 		"--health-interval 2s", "--health-timeout 5s", "--health-retries 30",
 		"--label "+LabelKey+"="+p.Name)
 	line, err := scalar(strings.Join(opts, " "))

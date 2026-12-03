@@ -66,7 +66,7 @@ func TestPostgresReloadOnly(t *testing.T) {
 			t.Fatalf("missing %q in %v", w, f.calls)
 		}
 	}
-	if f.has("restart c1") {
+	if f.has("restart | -- | c1") {
 		t.Fatal("restart without a request")
 	}
 	for _, r := range res {
@@ -93,7 +93,7 @@ func TestPostgresPendingRestartSkippedWithoutFlag(t *testing.T) {
 	if m["fsync"].Result != Applied || m["wal_level"].Result != Skipped || !strings.Contains(m["wal_level"].Reason, "--restart") {
 		t.Fatalf("%v", res)
 	}
-	if f.has("restart c1") {
+	if f.has("restart | -- | c1") {
 		t.Fatal("restarted without --restart")
 	}
 }
@@ -118,7 +118,7 @@ func TestPostgresRestartWaitsForReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !f.has("restart | c1") || ready != 3 {
+	if !f.has("restart | -- | c1") || ready != 3 {
 		t.Fatalf("ready=%d calls=%v", ready, f.calls)
 	}
 	m := byName(res)
@@ -132,7 +132,7 @@ func TestPostgresRestartRefusedOnTmpfs(t *testing.T) {
 	f.reply = func(args []string) (string, error) {
 		j := strings.Join(args, " ")
 		if strings.Contains(j, "inspect") {
-			return "/var/lib/postgresql/data \n", nil
+			return "tmpfs /var/lib/postgresql/data\n", nil
 		}
 		return pendingReply(args)
 	}
@@ -140,7 +140,7 @@ func TestPostgresRestartRefusedOnTmpfs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.has("restart | c1") {
+	if f.has("restart | -- | c1") {
 		t.Fatal("restart on tmpfs")
 	}
 	if r := byName(res)["wal_level"]; r.Result != Skipped || !strings.Contains(r.Reason, "tmpfs") {
@@ -265,7 +265,7 @@ func TestApplyDetectsContainer(t *testing.T) {
 	if _, err := Apply(context.Background(), f, get(t, "postgres"), ApplyOptions{Sleep: noSleep}); err != nil {
 		t.Fatal(err)
 	}
-	if !f.has("exec | xyz | psql") {
+	if !f.has("exec | -- | xyz | psql") {
 		t.Fatal(f.calls)
 	}
 }
@@ -295,3 +295,83 @@ func TestApplyRefusesMissingOrStoppedContainer(t *testing.T) {
 type runnerFunc func(args ...string) (string, error)
 
 func (f runnerFunc) Docker(_ context.Context, args ...string) (string, error) { return f(args...) }
+
+func TestMissingDockerGivesOneError(t *testing.T) {
+	r := runnerFunc(func(args ...string) (string, error) { return "", ErrNoDocker })
+	for _, o := range []ApplyOptions{{}, {Container: "c1"}} {
+		_, err := Apply(context.Background(), r, get(t, "postgres"), o)
+		if !errors.Is(err, ErrNoDocker) || errors.Is(err, ErrContainer) {
+			t.Fatalf("%+v: %v", o, err)
+		}
+		if strings.Contains(err.Error(), "container not found") {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOSRunnerMissingDocker(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := (OSRunner{}).Docker(context.Background(), "ps"); !errors.Is(err, ErrNoDocker) {
+		t.Fatal(err)
+	}
+}
+
+func TestInspectOtherErrorIsNotContainerError(t *testing.T) {
+	r := runnerFunc(func(args ...string) (string, error) {
+		return "", errors.New("docker inspect: Cannot connect to the Docker daemon")
+	})
+	_, err := Apply(context.Background(), r, get(t, "postgres"), ApplyOptions{Container: "c1"})
+	if err == nil || errors.Is(err, ErrContainer) {
+		t.Fatal(err)
+	}
+}
+
+func TestContainerNameThatLooksLikeFlag(t *testing.T) {
+	for _, c := range []string{"-x", "--privileged"} {
+		r := runnerFunc(func(args ...string) (string, error) { t.Fatalf("docker called: %v", args); return "", nil })
+		if _, err := Apply(context.Background(), r, get(t, "postgres"), ApplyOptions{Container: c}); !errors.Is(err, ErrContainer) {
+			t.Fatalf("%q: %v", c, err)
+		}
+	}
+	if ValidContainer("") == nil || ValidContainer("ok_1") != nil {
+		t.Fatal("ValidContainer")
+	}
+}
+
+func TestDockerCallsPassDoubleDash(t *testing.T) {
+	f := &fakeDocker{reply: pendingReply}
+	if _, err := Apply(context.Background(), f, get(t, "postgres"), ApplyOptions{Container: "c1", Restart: true, Sleep: noSleep}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls {
+		if (strings.HasPrefix(c, "exec") || strings.HasPrefix(c, "restart") || strings.HasPrefix(c, "inspect")) && !strings.Contains(c, "| -- | c1") {
+			t.Fatalf("no -- before the container: %s", c)
+		}
+	}
+}
+
+func TestRestartRefusedOnMountTmpfs(t *testing.T) {
+	f := &fakeDocker{}
+	f.reply = func(args []string) (string, error) {
+		if args[0] == "inspect" {
+			return "volume /x\ntmpfs /var/lib/postgresql\n", nil
+		}
+		return pendingReply(args)
+	}
+	res, _ := Apply(context.Background(), f, get(t, "postgres"), ApplyOptions{Container: "c1", Restart: true, Sleep: noSleep})
+	if f.has("restart | -- | c1") || byName(res)["wal_level"].Result != Skipped {
+		t.Fatalf("%v %v", res, f.calls)
+	}
+}
+
+func TestImageMatchWithRegistryPrefix(t *testing.T) {
+	f := &fakeDocker{reply: func(args []string) (string, error) {
+		if strings.Contains(strings.Join(args, " "), "label=") {
+			return "", nil
+		}
+		return "aaa docker.io/library/postgres:17\n", nil
+	}}
+	if id, err := FindContainer(context.Background(), f, get(t, "postgres")); err != nil || id != "aaa" {
+		t.Fatal(id, err)
+	}
+}

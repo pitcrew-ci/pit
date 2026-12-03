@@ -26,7 +26,9 @@ func newGarageCmd(version string) *cobra.Command {
 		},
 	})
 	var tag, format, tmpfsSize string
-	var noTmpfs bool
+	var noTmpfs, noPorts bool
+	var hostPort int
+	var dbUser string
 	p := &cobra.Command{
 		Use:   "preset NAME",
 		Short: "Print a preset.",
@@ -36,9 +38,18 @@ func newGarageCmd(version string) *cobra.Command {
 			if err != nil {
 				return usageErr(err)
 			}
+			if format != "services" {
+				for _, f := range []string{"tmpfs-size", "no-tmpfs", "host-port", "no-ports", "db-user"} {
+					if cmd.Flags().Changed(f) {
+						fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: --%s has no effect in the %s format\n", f, format)
+					}
+				}
+			} else if cmd.Flags().Changed("db-user") && pr.Name != "postgres" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "pit garage: --db-user has no effect for "+pr.Name)
+			}
 			var out string
 			if format == "services" {
-				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs})
+				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs, HostPort: hostPort, NoPorts: noPorts, DBUser: dbUser})
 			} else {
 				out, err = garage.Format(pr, format)
 			}
@@ -56,6 +67,9 @@ func newGarageCmd(version string) *cobra.Command {
 	p.Flags().StringVar(&format, "format", "docker-args", "docker-args, compose, env or services")
 	p.Flags().StringVar(&tmpfsSize, "tmpfs-size", garage.DefaultTmpfsSize, "tmpfs size in the services format, for example 1g")
 	p.Flags().BoolVar(&noTmpfs, "no-tmpfs", false, "services format: do not add a tmpfs")
+	p.Flags().IntVar(&hostPort, "host-port", 0, "services format: host port (default: the port of the container)")
+	p.Flags().BoolVar(&noPorts, "no-ports", false, "services format: leave out ports (for a job that runs in a container)")
+	p.Flags().StringVar(&dbUser, "db-user", "postgres", "services format, postgres: user for the health check")
 	g.AddCommand(p)
 	g.AddCommand(newGarageApplyCmd(version))
 	return g
@@ -79,6 +93,11 @@ func newGarageApplyCmd(version string) *cobra.Command {
 			if !garage.SupportsApply(pr.Name) {
 				return usageErr(fmt.Errorf("pit garage apply does not support %s", pr.Name))
 			}
+			if cmd.Flags().Changed("container") {
+				if err := garage.ValidContainer(o.Container); err != nil {
+					return usageErr(err)
+				}
+			}
 			res, err := garage.Apply(cmd.Context(), garage.OSRunner{}, pr, o)
 			for _, r := range res {
 				fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: %s %s: %s\n", r.Setting, r.Result, r.Reason)
@@ -89,6 +108,9 @@ func newGarageApplyCmd(version string) *cobra.Command {
 				}
 			}
 			if err != nil {
+				if errors.Is(err, garage.ErrNoDocker) {
+					return err // exit 1: the host has no docker
+				}
 				if errors.Is(err, garage.ErrContainer) {
 					return usageErr(err)
 				}
