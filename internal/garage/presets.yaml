@@ -1,0 +1,59 @@
+# Preset values for databases in CI. For CI only.
+postgres:
+  image: postgres
+  args: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "wal_level=minimal", "-c", "max_wal_senders=0", "-c", "max_wal_size=2GB", "-c", "checkpoint_timeout=30min", "-c", "random_page_cost=1.1"]
+  env:
+    POSTGRES_INITDB_ARGS: "--no-sync"
+  tmpfs: ["/var/lib/postgresql/data"]
+  notes:
+    - "Run ANALYZE after seeding when autovacuum is off."
+    - "PostgreSQL 18: template cloning with file_copy_method=clone on XFS."
+mysql:
+  image: mysql
+  args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
+  tmpfs: ["/var/lib/mysql"]
+  notes:
+    - "Never use O_DIRECT on tmpfs."
+    - "MySQL 8.0.21 and later: ALTER INSTANCE DISABLE INNODB REDO_LOG."
+mariadb:
+  image: mariadb
+  args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
+  tmpfs: ["/var/lib/mysql"]
+  notes:
+    - "Never use O_DIRECT on tmpfs."
+    - "MariaDB 11 and later: do not set innodb_flush_method. Use innodb_data_file_buffering=ON."
+redis:
+  image: redis
+  args: ["--save", "", "--appendonly", "no"]
+  notes:
+    - "Set --maxmemory."
+valkey:
+  image: valkey/valkey
+  args: ["--save", "", "--appendonly", "no"]
+  notes:
+    - "Set --maxmemory."
+mongodb:
+  image: mongo
+  args: ["--wiredTigerCacheSizeGB", "0.5"]
+  tmpfs: ["/data/db"]
+  notes:
+    - "storage.journal.enabled: false was removed in MongoDB 6.1 and later."
+    - "The ephemeralForTest engine was removed in MongoDB 7.0."
+elasticsearch:
+  image: docker.elastic.co/elasticsearch/elasticsearch
+  env:
+    discovery.type: "single-node"
+    ingest.geoip.downloader.enabled: "false"
+    ES_JAVA_OPTS: "-Xms512m -Xmx512m -XX:TieredStopAtLevel=1"
+  notes:
+    - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
+    - "The host needs vm.max_map_count>=262144."
+opensearch:
+  image: opensearchproject/opensearch
+  env:
+    discovery.type: "single-node"
+    ingest.geoip.downloader.enabled: "false"
+    ES_JAVA_OPTS: "-Xms512m -Xmx512m -XX:TieredStopAtLevel=1"
+  notes:
+    - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
+    - "The host needs vm.max_map_count>=262144."
