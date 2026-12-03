@@ -129,6 +129,7 @@ func Markdown(bs []otlpout.Batch) string {
 		section("Doctor")
 		sb.WriteString(strings.Join(doctor, "\n") + "\n\n")
 	}
+	sb.WriteString(stewardsSection(bs))
 	if snapshot != nil {
 		section("Runner")
 		get := func(sec, key string) string {

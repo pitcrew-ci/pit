@@ -17,6 +17,9 @@ const (
 type Finding struct {
 	RuleID, RuleName, Level, Message, Path, Job string
 	Pos                                         Pos
+	// Source is the trimmed source line. Only the SARIF fingerprint uses it.
+	// No writer prints it.
+	Source string
 }
 
 // LevelRank returns a number for a level. A higher number is more severe.

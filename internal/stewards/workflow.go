@@ -33,6 +33,7 @@ type Workflow struct {
 	HasConcurrency bool
 	Jobs           []Job
 	Ignores        map[int][]string // line -> rule IDs
+	Lines          []string         // source lines, for the finding fingerprint
 }
 
 // Job is one job of a workflow.
@@ -121,6 +122,7 @@ func Load(root string, paths []string) (ws []Workflow, parseFindings []Finding) 
 			continue
 		}
 		w.Ignores = parseIgnores(src)
+		w.Lines = strings.Split(string(src), "\n")
 		ws = append(ws, w)
 	}
 	return ws, parseFindings

@@ -50,6 +50,7 @@ func Run(ws []Workflow, parse []Finding, cfg Config) []Finding {
 		fs = append(fs, r.Check(ws, cfg)...)
 	}
 	fs = Suppress(ws, fs)
+	fillSource(ws, fs)
 	sortFindings(fs)
 	return fs
 }
@@ -88,4 +89,17 @@ func init() {
 	ruleDuplicateRun.Check = checkDuplicateRun
 	rulePathFilter.Check = checkPathFilter
 	ruleFullMatrix.Check = checkFullMatrix
+}
+
+func fillSource(ws []Workflow, fs []Finding) {
+	lines := map[string][]string{}
+	for _, w := range ws {
+		lines[w.Path] = w.Lines
+	}
+	for i := range fs {
+		l := lines[fs[i].Path]
+		if n := fs[i].Pos.Line; n >= 1 && n <= len(l) {
+			fs[i].Source = strings.TrimSpace(l[n-1])
+		}
+	}
 }
