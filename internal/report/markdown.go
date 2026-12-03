@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pitcrew-ci/pit/internal/nosyncrec"
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 	"github.com/pitcrew-ci/pit/internal/semconv"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -37,6 +38,8 @@ func Markdown(bs []otlpout.Batch) string {
 	var undercut, doctor []string
 	progs := map[string]*prog{}
 	var snapshot map[string]any
+	var saving float64
+	var hasVerdict bool
 
 	for _, b := range bs {
 		for _, l := range b.Logs {
@@ -52,6 +55,13 @@ func Markdown(bs []otlpout.Batch) string {
 			case semconv.PitcrewDoctorFinding:
 				doctor = append(doctor, fmt.Sprintf("- %s `%s`: %s", l.SeverityText,
 					strAttr(l.Attributes, semconv.PitcrewDoctorCheck), esc(l.Body.GetStringValue())))
+			case semconv.PitcrewNosyncVerdict:
+				for _, kv := range l.Attributes {
+					if kv.Key == semconv.PitcrewNosyncSavingMax {
+						saving += kv.Value.GetDoubleValue()
+						hasVerdict = true
+					}
+				}
 			case semconv.PitcrewTelemetrySnapshot:
 				if kv := l.Body.GetKvlistValue(); kv != nil {
 					snapshot = attrMap(kv.GetValues())
@@ -84,7 +94,7 @@ func Markdown(bs []otlpout.Batch) string {
 		sb.WriteString("| Action | Result | Reason |\n| --- | --- | --- |\n")
 		sb.WriteString(strings.Join(undercut, "\n") + "\n\n")
 	}
-	if len(progs) > 0 {
+	if len(progs) > 0 || hasVerdict {
 		var list []*prog
 		for _, p := range progs {
 			list = append(list, p)
@@ -99,11 +109,16 @@ func Markdown(bs []otlpout.Batch) string {
 			list = list[:25]
 		}
 		section("Sync calls")
-		sb.WriteString("| Program | Calls | Seconds |\n| --- | ---: | ---: |\n")
-		for _, p := range list {
-			fmt.Fprintf(&sb, "| %s | %d | %.3f |\n", esc(p.name), p.calls, p.secs)
+		if len(list) > 0 {
+			sb.WriteString("| Program | Calls | Seconds |\n| --- | ---: | ---: |\n")
+			for _, p := range list {
+				fmt.Fprintf(&sb, "| %s | %d | %.3f |\n", esc(p.name), p.calls, p.secs)
+			}
+			sb.WriteString("\n")
 		}
-		sb.WriteString("\n")
+		if hasVerdict {
+			sb.WriteString("**" + nosyncrec.VerdictText(saving) + "**\n\n")
+		}
 	}
 	if len(doctor) > 0 {
 		section("Doctor")

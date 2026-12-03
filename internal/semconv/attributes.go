@@ -11,6 +11,8 @@ const (
 	PitcrewNosyncKind = "pitcrew.nosync.kind"
 	// Operating mode of libnosync.
 	PitcrewNosyncMode = "pitcrew.nosync.mode"
+	// Upper bound, in seconds, of the time that skip mode saves. It is the counted calls times the measured time of one call.
+	PitcrewNosyncSavingMax = "pitcrew.nosync.saving_max"
 	// Schema version reported by the pitcrew probe.
 	PitcrewProbeSchema = "pitcrew.probe.schema"
 	// Undercut action name.
@@ -35,6 +37,8 @@ const (
 const (
 	// Records a finding from a garage doctor check.
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
+	// Records what skip mode saves at most, from the calls that count mode measured.
+	PitcrewNosyncVerdict = "pitcrew.nosync.verdict"
 	// Records that the telemetry command failed. The body holds a short reason.
 	PitcrewTelemetryError = "pitcrew.telemetry.error"
 	// Records a runner telemetry snapshot from the probe.

@@ -136,3 +136,29 @@ func TestRunnerIgnoresTelemetryError(t *testing.T) {
 		t.Fatal(md)
 	}
 }
+
+func TestMarkdownVerdict(t *testing.T) {
+	res := otlpout.NewResource(ci.Context{}, "test")
+	path := filepath.Join(t.TempDir(), "results.otlp.jsonl")
+	for _, sec := range []float64{3.5, 1.25} {
+		b := otlpout.Batch{Resource: res, Scope: "t", Logs: []*logspb.LogRecord{
+			nosyncrec.VerdictLog(nosyncrec.Verdict{Calls: 2, MaxSavingSeconds: sec}, time.Now())}}
+		if err := otlpout.Append(path, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bs, _, err := otlpout.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := Markdown(bs)
+	if !strings.Contains(md, "fsync skip saves at most 4.75 s.") {
+		t.Fatalf("verdict missing in:\n%s", md)
+	}
+}
+
+func TestMarkdownNoVerdictWithoutCountData(t *testing.T) {
+	if md := Markdown(fixtureBatches(t)); strings.Contains(md, "fsync skip saves") {
+		t.Fatalf("unexpected verdict:\n%s", md)
+	}
+}

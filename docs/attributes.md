@@ -9,6 +9,7 @@
 | `pitcrew.doctor.check` | string | development | Name of the diagnostic check. |
 | `pitcrew.nosync.kind` | enum (`fsync`, `fdatasync`, `sync`, `syncfs`, `msync`, `sync_file_range`, `open_sync`) | development | Intercepted sync call kind. |
 | `pitcrew.nosync.mode` | string | development | Operating mode of libnosync. |
+| `pitcrew.nosync.saving_max` | double | development | Upper bound, in seconds, of the time that skip mode saves. It is the counted calls times the measured time of one call. |
 | `pitcrew.probe.schema` | string | development | Schema version reported by the pitcrew probe. |
 | `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`, `revert`) | development | Profile selected for the undercut run. |
@@ -27,6 +28,7 @@
 | Name | Stability | Description |
 | --- | --- | --- |
 | `pitcrew.doctor.finding` | development | Records a finding from a garage doctor check. |
+| `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
 | `pitcrew.telemetry.error` | development | Records that the telemetry command failed. The body holds a short reason. |
 | `pitcrew.telemetry.snapshot` | development | Records a runner telemetry snapshot from the probe. |
 | `pitcrew.undercut.action` | development | Records the outcome of a single undercut action. |

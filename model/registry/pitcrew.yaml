@@ -130,6 +130,11 @@ groups:
         stability: development
         brief: Intercepted sync call kind.
         examples: ["fsync"]
+      - id: pitcrew.nosync.saving_max
+        type: double
+        stability: development
+        brief: Upper bound, in seconds, of the time that skip mode saves. It is the counted calls times the measured time of one call.
+        examples: [12.4]
 
   - id: registry.pitcrew.probe
     type: attribute_group
@@ -193,6 +198,15 @@ groups:
         requirement_level: required
       - ref: pitcrew.undercut.reason
         requirement_level: opt_in
+
+  - id: event.pitcrew.nosync.verdict
+    type: event
+    name: pitcrew.nosync.verdict
+    stability: development
+    brief: Records what skip mode saves at most, from the calls that count mode measured.
+    attributes:
+      - ref: pitcrew.nosync.saving_max
+        requirement_level: required
 
   - id: event.pitcrew.telemetry.snapshot
     type: event
