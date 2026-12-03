@@ -64,18 +64,39 @@ jobs:
           set -euo pipefail
           pit="$RUNNER_TEMP/pit"
           dir="$RUNNER_TEMP/smoke-tmpfs/"
-          mkdir -p "$dir"
+          pre="$RUNNER_TEMP/smoke-tmpfs-existing"
+          mkdir -p "$pre"
+          rm -rf "$dir"
+          # A folder below a parent that the runner user cannot write into.
+          rooted=/var/lib/pit-smoke/data
+          sudo rm -rf /var/lib/pit-smoke
+          sudo mkdir -p /var/lib/pit-smoke
           list_masked() { systemctl list-unit-files --state=masked,masked-runtime --no-legend | awk '{print $1}' | sort; }
           list_masked > "$RUNNER_TEMP/masked-before"
-          "$pit" undercut --nosync off --hygiene --tmpfs "${dir}:64m"
+          "$pit" undercut --nosync off --hygiene --tmpfs "${dir}:64m" --tmpfs "${pre}:16m" --tmpfs "${rooted}:16m"
           echo "after undercut:"
           findmnt -n -o SOURCE,TARGET -T "$dir" | tee /dev/stderr | grep -q '^pit-undercut'
+          # The runner user owns the tmpfs and can write into it.
+          for d in "$dir" "$pre" "$rooted"; do
+            test "$(stat -c %u "$d")" = "$(id -u)"
+            test "$(stat -c %a "$d")" = 1777
+            echo ok > "$d/probe"
+            test "$(cat "$d/probe")" = ok
+          done
           masked=$(list_masked | comm -13 "$RUNNER_TEMP/masked-before" - | tr '\n' ' ')
           echo "masked: $masked"
           test -n "$masked"
           "$pit" undercut --revert
           echo "after revert:"
           if findmnt -n -o SOURCE -T "$dir" | grep -q '^pit-undercut'; then echo "tmpfs still mounted"; exit 1; fi
+          # The mount point that pit made is gone. The one that existed stays and is writable.
+          test ! -e "$dir"
+          test -d "$pre"
+          # The folder that root made stays. pit never removes it with sudo.
+          test -d "$rooted"
+          sudo rmdir "$rooted" /var/lib/pit-smoke
+          echo ok > "$pre/after" || { echo "cannot write into $pre after revert"; exit 1; }
+          test ! -e "$pre/probe"
           for u in $masked; do
             st=$(systemctl is-enabled "$u" 2>/dev/null || true)
             echo "$u: $st"

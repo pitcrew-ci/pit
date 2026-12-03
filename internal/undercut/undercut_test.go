@@ -23,16 +23,23 @@ import (
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 )
 
+// The mount options hold the user and group of the test process.
+var uid, gid = fmt.Sprint(os.Getuid()), fmt.Sprint(os.Getgid())
+
 type fakeExec struct {
 	calls    []string
 	failSudo bool
 	active   map[string]bool
-	failPref []string // a command that starts with one of these fails
+	failPref []string          // a command that starts with one of these fails
+	after    func(line string) // runs after a call, when set
 }
 
 func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
 	line := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, line)
+	if f.after != nil {
+		defer f.after(line)
+	}
 	for _, p := range f.failPref {
 		if strings.HasPrefix(line, p) {
 			return errors.New("failed: " + p)
@@ -122,11 +129,12 @@ func TestSameRepoPRStaysFast(t *testing.T) {
 }
 
 func TestDurableChangesNothing(t *testing.T) {
+	xd := resolveDir(t.TempDir())
 	setup(t, false)
 	envf := filepath.Join(t.TempDir(), "env")
 	c := ci.Context{InActions: true, EnvFile: envf}
 	x := &fakeExec{}
-	o := Options{Profile: "durable", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	o := Options{Profile: "durable", Tmpfs: []TmpfsSpec{{xd, 64}}, Hygiene: true}
 	res, err := Run(context.Background(), c, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil || len(res) != 0 || len(x.calls) != 0 {
 		t.Fatalf("res=%v err=%v calls=%v", res, err, x.calls)
@@ -244,9 +252,10 @@ func TestTmpfsNeedsSize(t *testing.T) {
 }
 
 func TestNoSudoSkips(t *testing.T) {
+	xd := resolveDir(t.TempDir())
 	setup(t, false)
 	x := &fakeExec{failSudo: true, active: map[string]bool{"man-db.timer": true}}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{xd, 64}}, Hygiene: true, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
@@ -257,16 +266,17 @@ func TestNoSudoSkips(t *testing.T) {
 }
 
 func TestTmpfsAndHygieneCommands(t *testing.T) {
+	xd := resolveDir(t.TempDir())
 	setup(t, false)
 	x := &fakeExec{active: map[string]bool{"man-db.timer": true}}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{xd, 64}}, Hygiene: true, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	all := strings.Join(x.calls, "\n")
 	for _, want := range []string{
-		"sudo -n mkdir -p -- /x",
-		"sudo -n mount -t tmpfs -o size=64m,mode=1777 pit-undercut /x",
+		"sudo -n true",
+		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=1777 pit-undercut " + xd,
 		"sudo -n systemctl stop -- man-db.timer",
 		"sudo -n systemctl mask --runtime -- man-db.timer",
 	} {
@@ -277,9 +287,10 @@ func TestTmpfsAndHygieneCommands(t *testing.T) {
 }
 
 func TestStrict(t *testing.T) {
+	xd := resolveDir(t.TempDir())
 	setup(t, false)
 	x := &fakeExec{failSudo: true}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{xd, 64}}, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatalf("no strict: %v", err)
 	}
@@ -326,9 +337,10 @@ func TestStaticCheck(t *testing.T) {
 }
 
 func TestResultsLogged(t *testing.T) {
+	xd := resolveDir(t.TempDir())
 	results := setup(t, false)
 	x := &fakeExec{failSudo: true}
-	o := Options{Profile: "fast", Nosync: "skip", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
+	o := Options{Profile: "fast", Nosync: "skip", Tmpfs: []TmpfsSpec{{xd, 64}}, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
