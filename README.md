@@ -29,7 +29,8 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 
 - `--profile fast|durable`. `fast` is the default. `durable` changes nothing.
 - `--nosync skip|count|off`. Downloads libnosync and sets `LD_PRELOAD`,
-  `NOSYNC_MODE` and `NOSYNC_DIR`. In GitHub Actions, pit writes them to
+  `NOSYNC_MODE`, `NOSYNC_DIR` and `PIT_NOSYNC_LIB` (the path of the
+  library). In GitHub Actions, pit writes them to
   `GITHUB_ENV`. Elsewhere, pit prints `export` lines for the shell.
   In the mode `count`, `pit summary` adds the line "fsync skip saves at most N s."
   It is the counted calls times the measured time of one call. It is also

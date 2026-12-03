@@ -6,7 +6,6 @@ import (
 	"debug/elf"
 	"io"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -44,11 +43,4 @@ func interpreter(path string) (string, bool) {
 		return strings.TrimRight(string(b), "\x00"), true
 	}
 	return "", false
-}
-
-func machine() string {
-	if runtime.GOARCH == "arm64" {
-		return "aarch64"
-	}
-	return "x86_64"
 }

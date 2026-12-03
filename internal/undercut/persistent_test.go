@@ -424,29 +424,26 @@ func TestMountInfoParsing(t *testing.T) {
 	}
 }
 
-func TestNosyncSkipsOnNonLinuxHost(t *testing.T) {
+func TestNosyncSkipsOnUnsupportedSystem(t *testing.T) {
 	setup(t, false)
-	old := hostOS
-	hostOS = "darwin"
-	t.Cleanup(func() { hostOS = old })
 	var out strings.Builder
 	// RUNNER_OS is empty here, as on a laptop.
-	res, err := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip", Strict: false}, &fakeExec{}, t.TempDir(), &out)
+	res, err := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip", OS: "windows"}, &fakeExec{}, t.TempDir(), &out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := find(res, "nosync")
-	if r == nil || r.Result != "skipped" || !strings.Contains(r.Reason, "Linux") {
+	if r == nil || r.Result != "skipped" || r.Reason != "libnosync has no build for windows" {
 		t.Fatalf("nosync = %+v", r)
 	}
 	if out.Len() != 0 {
-		t.Errorf("export lines on a non-Linux host: %q", out.String())
+		t.Errorf("export lines on an unsupported system: %q", out.String())
 	}
 }
 
 func TestNosyncRunnerOSStillWins(t *testing.T) {
 	setup(t, false)
-	res, err := Run(context.Background(), ci.Context{OS: "macOS"}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	res, err := Run(context.Background(), ci.Context{OS: "Windows"}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}

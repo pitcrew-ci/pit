@@ -4,6 +4,9 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +61,23 @@ func TestUndercutRevertRejectsAnyOtherOption(t *testing.T) {
 		if _, err := runRoot(t, args...); err == nil || ExitCode(err) != 2 {
 			t.Errorf("%v: err = %v, want exit code 2", args, err)
 		}
+	}
+}
+
+func TestUndercutSelftestChild(t *testing.T) {
+	dir := t.TempDir()
+	out, err := runRoot(t, "undercut", "selftest", dir)
+	if err != nil {
+		t.Fatalf("err = %v, out = %s", err, out)
+	}
+	if !strings.Contains(out, "sync ok\n") || !strings.Contains(out, "child 0\n") {
+		t.Fatalf("output: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "selftest.dat")); err != nil {
+		t.Fatal(err)
+	}
+	help, _ := runRoot(t, "undercut", "--help")
+	if strings.Contains(help, "selftest") {
+		t.Error("the help shows the hidden command")
 	}
 }

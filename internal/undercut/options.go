@@ -23,6 +23,9 @@ type Options struct {
 	// AllowPersistent allows host changes on a runner that can live after the job.
 	AllowPersistent bool
 	Version         string // the pit version, for the OTLP resource
+	// OS is the target system: linux, macos or windows. Run sets it from
+	// TargetOS when it is empty.
+	OS string
 }
 
 // TmpfsSpec is one tmpfs mount request.
@@ -34,6 +37,13 @@ type TmpfsSpec struct {
 // Exec runs an external command.
 type Exec interface {
 	Run(ctx context.Context, name string, args ...string) error
+	// Output runs the command and returns its stdout and stderr together.
+	Output(ctx context.Context, name string, args ...string) ([]byte, error)
+	// OutputEnv runs the command with the full environment env and returns
+	// its stdout and stderr together, and its exit code. The exit code is
+	// -1 when a signal stopped the program. The error is not nil only when
+	// the program did not start.
+	OutputEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, int, error)
 }
 
 // Result is the outcome of one action.

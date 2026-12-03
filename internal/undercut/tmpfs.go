@@ -8,11 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
-func applyTmpfs(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Result {
-	if runtime.GOOS != "linux" {
+func applyTmpfs(ctx context.Context, x Exec, osName string, t TmpfsSpec, manifest string) Result {
+	if osName != "linux" {
 		return Result{"tmpfs", "skipped", "tmpfs needs Linux"}
 	}
 	// The mount table holds resolved paths, so use one in the check, the manifest and the mount.

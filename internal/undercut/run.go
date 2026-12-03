@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
@@ -26,6 +28,22 @@ func (OSExec) Run(ctx context.Context, name string, args ...string) error {
 	return exec.CommandContext(ctx, name, args...).Run()
 }
 
+// Output runs the command and returns its stdout and stderr together.
+func (OSExec) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+// OutputEnv runs the command with the environment env. See Exec.
+func (OSExec) OutputEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, int, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if cmd.ProcessState != nil {
+		return out, cmd.ProcessState.ExitCode(), nil
+	}
+	return out, -1, err
+}
+
 // Run applies the profile in this order: guard, profile, nosync, tmpfs,
 // hygiene, static check. It appends one log record for each result.
 // It returns an error only for a write failure, or for a skipped or failed
@@ -39,6 +57,9 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 	}
 	if fsRoot == "" {
 		fsRoot = "/"
+	}
+	if o.OS == "" {
+		o.OS = TargetOS(c, runtime.GOOS)
 	}
 	var results []Result
 
@@ -56,9 +77,14 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 			downgraded = true
 		}
 		if o.Nosync != "off" {
-			r := applyNosync(ctx, c, o, fsRoot, out)
+			r := applyNosync(ctx, c, o, x, fsRoot, out)
 			if downgraded && r.Result == "applied" {
-				r.Reason += "; persistent runner: mode count, not skip (use --allow-persistent for skip)"
+				// The hint for pit undercut exec stays at the end.
+				hint := strings.HasSuffix(r.Reason, execHint)
+				r.Reason = strings.TrimSuffix(r.Reason, execHint) + "; persistent runner: mode count, not skip (use --allow-persistent for skip)"
+				if hint {
+					r.Reason += execHint
+				}
 			}
 			results = append(results, r)
 		}
@@ -68,16 +94,17 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 				results = append(results, Result{"tmpfs", "skipped", persistentReason(c, t.Dir)})
 				continue
 			}
-			results = append(results, applyTmpfs(ctx, x, t, manifest))
+			results = append(results, applyTmpfs(ctx, x, o.OS, t, manifest))
 		}
 		if o.Hygiene {
 			if persistent {
 				results = append(results, Result{"hygiene", "skipped", persistentReason(c, "systemd units")})
 			} else {
-				results = append(results, applyHygiene(ctx, x, manifest))
+				results = append(results, applyHygiene(ctx, x, o.OS, manifest))
 			}
 		}
-		if o.Nosync != "off" {
+		// A static program exists only on Linux.
+		if o.Nosync != "off" && o.OS == "linux" {
 			results = append(results, staticCheck(o.CheckBins)...)
 		}
 	}

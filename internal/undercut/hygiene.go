@@ -4,7 +4,6 @@ package undercut
 
 import (
 	"context"
-	"runtime"
 	"strings"
 )
 
@@ -14,8 +13,8 @@ var HygieneUnits = []string{
 	"plocate-updatedb.timer", "snapd.service", "unattended-upgrades.service",
 }
 
-func applyHygiene(ctx context.Context, x Exec, manifest string) Result {
-	if runtime.GOOS != "linux" {
+func applyHygiene(ctx context.Context, x Exec, osName string, manifest string) Result {
+	if osName != "linux" {
 		return Result{"hygiene", "skipped", "hygiene needs Linux with systemd"}
 	}
 	var active []string
