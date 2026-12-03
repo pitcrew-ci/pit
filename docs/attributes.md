@@ -10,8 +10,8 @@
 | `pitcrew.nosync.kind` | enum (`fsync`, `fdatasync`, `sync`, `syncfs`, `msync`, `sync_file_range`, `open_sync`) | development | Intercepted sync call kind. |
 | `pitcrew.nosync.mode` | string | development | Operating mode of libnosync. |
 | `pitcrew.probe.schema` | string | development | Schema version reported by the pitcrew probe. |
-| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`) | development | Undercut action name. |
-| `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
+| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
+| `pitcrew.undercut.profile` | enum (`fast`, `durable`, `revert`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
 | `pitcrew.undercut.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of an undercut action. |
 

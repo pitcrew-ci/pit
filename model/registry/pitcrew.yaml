@@ -17,6 +17,10 @@ groups:
               value: durable
               brief: Durable profile without disk flush bypass.
               stability: development
+            - id: revert
+              value: revert
+              brief: Run of pit undercut --revert, which undoes recorded host changes.
+              stability: development
         stability: development
         brief: Profile selected for the undercut run.
         examples: ["fast"]
@@ -42,6 +46,18 @@ groups:
             - id: fork_guard
               value: fork_guard
               brief: Downgrade profile on fork pull requests.
+              stability: development
+            - id: revert
+              value: revert
+              brief: Revert run with no recorded host change, or with an unknown change.
+              stability: development
+            - id: revert_unmask
+              value: revert_unmask
+              brief: Unmask and start a systemd unit that hygiene masked.
+              stability: development
+            - id: revert_umount
+              value: revert_umount
+              brief: Unmount a tmpfs directory that pit mounted.
               stability: development
         stability: development
         brief: Undercut action name.
