@@ -26,7 +26,7 @@ func newGarageCmd(version string) *cobra.Command {
 		},
 	})
 	var tag, format, tmpfsSize string
-	var noTmpfs, noPorts bool
+	var noTmpfs, noPorts, noCommand bool
 	var hostPort int
 	var dbUser string
 	p := &cobra.Command{
@@ -39,7 +39,7 @@ func newGarageCmd(version string) *cobra.Command {
 				return usageErr(err)
 			}
 			if format != "services" {
-				for _, f := range []string{"tmpfs-size", "no-tmpfs", "host-port", "no-ports", "db-user"} {
+				for _, f := range []string{"tmpfs-size", "no-tmpfs", "host-port", "no-ports", "db-user", "no-command"} {
 					if cmd.Flags().Changed(f) {
 						fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: --%s has no effect in the %s format\n", f, format)
 					}
@@ -49,7 +49,7 @@ func newGarageCmd(version string) *cobra.Command {
 			}
 			var out string
 			if format == "services" {
-				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs, HostPort: hostPort, NoPorts: noPorts, DBUser: dbUser})
+				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs, HostPort: hostPort, NoPorts: noPorts, DBUser: dbUser, NoCommand: noCommand})
 			} else {
 				out, err = garage.Format(pr, format)
 			}
@@ -70,6 +70,7 @@ func newGarageCmd(version string) *cobra.Command {
 	p.Flags().IntVar(&hostPort, "host-port", 0, "services format: host port (default: the port of the container)")
 	p.Flags().BoolVar(&noPorts, "no-ports", false, "services format: leave out ports (for a job that runs in a container)")
 	p.Flags().StringVar(&dbUser, "db-user", "postgres", "services format, postgres: user for the health check")
+	p.Flags().BoolVar(&noCommand, "no-command", false, "services format: leave out the command key (GitHub Enterprise Server); use pit garage apply")
 	g.AddCommand(p)
 	g.AddCommand(newGarageApplyCmd(version))
 	return g

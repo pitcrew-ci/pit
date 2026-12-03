@@ -27,6 +27,9 @@ type ServicesOptions struct {
 	HostPort  int    // host port; 0 means the port of the container
 	NoPorts   bool   // leave out ports
 	DBUser    string // PostgreSQL user; empty means postgres
+	// NoCommand leaves out the command key. GitHub Enterprise Server has
+	// no command key (to check). Then the server flags need pit garage apply.
+	NoCommand bool
 }
 
 var dbUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
@@ -107,8 +110,10 @@ func optArg(s string) string {
 }
 
 // Services renders a preset as a services: entry for a GitHub workflow.
-// A services entry has no command or entrypoint. Server flags that cannot
-// go in env or options stay out. A comment names them.
+// GitHub.com documents command and entrypoint keys for a services entry.
+// The command key holds the server flags of the preset. With NoCommand the
+// entry holds env and options only. A comment names the flags that then
+// need pit garage apply.
 func Services(p Preset, o ServicesOptions) (string, error) {
 	spec, ok := serviceSpecs[p.Name]
 	if !ok {
@@ -139,8 +144,11 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	for _, n := range p.Notes {
 		sb.WriteString("# " + n + "\n")
 	}
-	if len(p.Args) > 0 {
-		sb.WriteString("# A services entry has no command. These server flags cannot go in the entry:\n")
+	if len(p.Args) > 0 && !o.NoCommand {
+		sb.WriteString("# The command key needs GitHub.com. On GitHub Enterprise Server use --no-command.\n")
+	}
+	if len(p.Args) > 0 && o.NoCommand {
+		sb.WriteString("# This entry has no command key. These server flags are not in the entry:\n")
 		sb.WriteString("#   " + strings.Join(argSettings(p.Args), " ") + "\n")
 		if spec.Apply {
 			sb.WriteString("# After the container starts, run: pit garage apply " + p.Name + "\n")
@@ -163,6 +171,20 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 		return "", err
 	}
 	sb.WriteString("services:\n  " + p.Name + ":\n    image: " + img + "\n")
+	if len(p.Args) > 0 && !o.NoCommand {
+		var words []string
+		for _, a := range p.Args {
+			if a == "" || strings.ContainsAny(a, " \t") {
+				a = `"` + a + `"`
+			}
+			words = append(words, a)
+		}
+		cs, err := scalar(strings.Join(words, " "))
+		if err != nil {
+			return "", err
+		}
+		sb.WriteString("    command: " + cs + "\n")
+	}
 	if len(env) > 0 {
 		sb.WriteString("    env:\n")
 		for _, k := range sortedKeys(env) {

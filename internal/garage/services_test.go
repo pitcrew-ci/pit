@@ -49,7 +49,7 @@ func TestServicesAllPresetsAreYAML(t *testing.T) {
 }
 
 func TestServicesPostgres(t *testing.T) {
-	out, d := services(t, "postgres", "17", ServicesOptions{TmpfsSize: "512m"})
+	out, d := services(t, "postgres", "17", ServicesOptions{TmpfsSize: "512m", NoCommand: true})
 	s := d.Services["postgres"]
 	if s.Image != "postgres:17" || s.Env["POSTGRES_INITDB_ARGS"] != "--no-sync" || s.Env["POSTGRES_PASSWORD"] == "" {
 		t.Fatal(out)
@@ -63,8 +63,8 @@ func TestServicesPostgres(t *testing.T) {
 	if !strings.Contains(out, "pit garage apply postgres") || !strings.Contains(out, "fsync=off") {
 		t.Fatal("no apply comment:\n" + out)
 	}
-	if strings.Contains(out, "command:") {
-		t.Fatal("a services entry has no command")
+	if strings.Contains(out, "\n    command:") {
+		t.Fatal("--no-command must leave out the command key")
 	}
 }
 
@@ -95,7 +95,7 @@ func TestServicesNoTmpfsAndBadSize(t *testing.T) {
 }
 
 func TestServicesRedisAllViaApply(t *testing.T) {
-	out, d := services(t, "redis", "7", ServicesOptions{})
+	out, d := services(t, "redis", "7", ServicesOptions{NoCommand: true})
 	if strings.Contains(d.Services["redis"].Options, "--tmpfs") {
 		t.Fatal("redis has no tmpfs")
 	}
@@ -105,7 +105,7 @@ func TestServicesRedisAllViaApply(t *testing.T) {
 }
 
 func TestServicesMongoNoApply(t *testing.T) {
-	out, _ := services(t, "mongodb", "", ServicesOptions{})
+	out, _ := services(t, "mongodb", "", ServicesOptions{NoCommand: true})
 	if !strings.Contains(out, "does not support mongodb") {
 		t.Fatal(out)
 	}
@@ -193,5 +193,40 @@ func TestServicesDBUser(t *testing.T) {
 	p, _ := Get("postgres", "17")
 	if _, err := Services(p, ServicesOptions{DBUser: "a b; x"}); err == nil {
 		t.Fatal("bad user accepted")
+	}
+}
+
+func TestServicesCommandKey(t *testing.T) {
+	type entry struct {
+		Services map[string]struct {
+			Command string `yaml:"command"`
+		} `yaml:"services"`
+	}
+	want := map[string]string{
+		"postgres": "-c fsync=off -c synchronous_commit=off",
+		"mysql":    "--skip-log-bin --innodb-flush-log-at-trx-commit=0",
+		"redis":    `--save "" --appendonly no`,
+		"mongodb":  "--wiredTigerCacheSizeGB 0.5",
+	}
+	for n, w := range want {
+		out, _ := services(t, n, "", ServicesOptions{})
+		var e entry
+		if err := yaml.Unmarshal([]byte(out), &e); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(e.Services[n].Command, w) {
+			t.Fatalf("%s: command %q\n%s", n, e.Services[n].Command, out)
+		}
+		if strings.Contains(out, "pit garage apply") {
+			t.Fatalf("%s: apply hint with a command key:\n%s", n, out)
+		}
+		if !strings.Contains(out, "--no-command") {
+			t.Fatalf("%s: no GHES hint:\n%s", n, out)
+		}
+	}
+	// ES and OpenSearch have no server flags: no command key.
+	out, _ := services(t, "elasticsearch", "", ServicesOptions{})
+	if strings.Contains(out, "    command:") {
+		t.Fatal(out)
 	}
 }
