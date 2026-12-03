@@ -21,13 +21,13 @@
 | Name | Instrument | Unit | Stability | Description |
 | --- | --- | --- | --- | --- |
 | `pitcrew.nosync.calls` | counter | `{call}` | development | Count of sync calls intercepted by libnosync. |
-| `pitcrew.nosync.duration` | histogram | `s` | development | Duration of sync calls observed by libnosync. |
+| `pitcrew.nosync.duration` | counter | `s` | development | Duration of sync calls observed by libnosync. |
 
 ## Events
 
 | Name | Stability | Description |
 | --- | --- | --- |
-| `pitcrew.doctor.finding` | development | Records a finding from a garage doctor check. |
+| `pitcrew.doctor.finding` | development | Records a finding from a telemetry doctor check. |
 | `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
 | `pitcrew.telemetry.error` | development | Records that the telemetry command failed. The body holds a short reason. |
 | `pitcrew.telemetry.snapshot` | development | Records a runner telemetry snapshot from the probe. |

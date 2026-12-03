@@ -150,7 +150,7 @@ groups:
   - id: registry.pitcrew.doctor
     type: attribute_group
     display_name: Pitcrew Doctor Attributes
-    brief: Attributes for garage doctor checks.
+    brief: Attributes for telemetry doctor checks.
     attributes:
       - id: pitcrew.doctor.check
         type: string
@@ -176,7 +176,7 @@ groups:
     metric_name: pitcrew.nosync.duration
     stability: development
     brief: Duration of sync calls observed by libnosync.
-    instrument: histogram
+    instrument: counter
     unit: s
     attributes:
       - ref: pitcrew.nosync.kind
@@ -227,7 +227,7 @@ groups:
     type: event
     name: pitcrew.doctor.finding
     stability: development
-    brief: Records a finding from a garage doctor check.
+    brief: Records a finding from a telemetry doctor check.
     attributes:
       - ref: pitcrew.doctor.check
         requirement_level: required

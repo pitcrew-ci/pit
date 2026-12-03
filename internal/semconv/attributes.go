@@ -35,7 +35,7 @@ const (
 
 // Event names.
 const (
-	// Records a finding from a garage doctor check.
+	// Records a finding from a telemetry doctor check.
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
 	// Records what skip mode saves at most, from the calls that count mode measured.
 	PitcrewNosyncVerdict = "pitcrew.nosync.verdict"
