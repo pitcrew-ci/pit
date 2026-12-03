@@ -138,18 +138,28 @@ func TestRunStoresOnlySanitizedProbe(t *testing.T) {
 	results := t.TempDir()
 	t.Setenv("PIT_DIR", results)
 	t.Setenv("GITHUB_STEP_SUMMARY", filepath.Join(t.TempDir(), "summary.md"))
+	t.Setenv("GITHUB_OUTPUT", filepath.Join(t.TempDir(), "output"))
+	seen := filepath.Join(t.TempDir(), "seen.txt")
+	t.Setenv("SEEN_FILE", seen)
 	script := filepath.Join(t.TempDir(), "probe.sh")
 	// The fake probe writes a JSON file and a Markdown file like the real
 	// probe. It records the value of GITHUB_STEP_SUMMARY that it sees.
 	body := "#!/bin/bash\nout=\"$2\"\ncat > \"$out/runner-probe-pit.json\" <<'EOT'\n" + rawProbe + "\nEOT\n" +
 		"echo \"hostbox-42 alice /home/alice\" > \"$out/runner-probe-pit.md\"\n" +
-		"echo \"summary=[$GITHUB_STEP_SUMMARY]\" > \"$out/seen.txt\"\n"
+		"echo \"summary=[$GITHUB_STEP_SUMMARY] output=[$GITHUB_OUTPUT]\" > \"$SEEN_FILE\"\n"
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	p, err := Run(context.Background(), ci.Context{}, script, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	got, rerr := os.ReadFile(seen)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if strings.TrimSpace(string(got)) != "summary=[] output=[]" {
+		t.Fatalf("the probe child sees %q", got)
 	}
 	if !strings.HasPrefix(p, results) {
 		t.Fatalf("%q is outside the results folder", p)
