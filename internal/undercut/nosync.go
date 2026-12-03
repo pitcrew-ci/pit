@@ -42,6 +42,7 @@ func applyNosync(ctx context.Context, c ci.Context, o Options, fsRoot string, ou
 			preload = path + " " + old
 		}
 	}
+	// NOSYNC_DIR must be an absolute path: a job can run its processes in any folder.
 	dir := filepath.Join(ci.ResultsDir(c, os.Getenv), "nosync")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Result{"nosync", "failed", err.Error()}

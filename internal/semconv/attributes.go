@@ -25,6 +25,8 @@ const (
 	PitcrewUndercutReason = "pitcrew.undercut.reason"
 	// Outcome of an undercut action.
 	PitcrewUndercutResult = "pitcrew.undercut.result"
+	// Identifier of one pit undercut call outside GitHub Actions. All records of one call have the same value. pit summary shows only the latest value.
+	PitcrewUndercutRun = "pitcrew.undercut.run"
 )
 
 // Metric names.

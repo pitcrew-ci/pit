@@ -33,6 +33,26 @@ type prog struct {
 	secs  float64
 }
 
+// latestUndercutRun finds the latest undercut call that has a run id. Only
+// calls outside GitHub Actions have one. It returns the time of that call
+// and its id. Without a run id it returns 0 and an empty string, so nothing
+// is cut. The sync data from before the latest call belongs to older calls.
+func latestUndercutRun(bs []otlpout.Batch) (uint64, string) {
+	var cutoff uint64
+	var run string
+	for _, b := range bs {
+		for _, l := range b.Logs {
+			if l.EventName != semconv.PitcrewUndercutEvent {
+				continue
+			}
+			if id := strAttr(l.Attributes, semconv.PitcrewUndercutRun); id != "" && l.TimeUnixNano >= cutoff {
+				cutoff, run = l.TimeUnixNano, id
+			}
+		}
+	}
+	return cutoff, run
+}
+
 // Markdown writes the job summary. It leaves out empty sections.
 func Markdown(bs []otlpout.Batch) string {
 	var undercut, doctor []string
@@ -42,10 +62,15 @@ func Markdown(bs []otlpout.Batch) string {
 	var openSync int64
 	var hasVerdict bool
 
+	cutoff, latestRun := latestUndercutRun(bs)
+
 	for _, b := range bs {
 		for _, l := range b.Logs {
 			switch l.EventName {
 			case semconv.PitcrewUndercutEvent:
+				if run := strAttr(l.Attributes, semconv.PitcrewUndercutRun); run != "" && run != latestRun {
+					continue
+				}
 				a := strAttr(l.Attributes, semconv.PitcrewUndercutAction)
 				if a == "" {
 					continue
@@ -57,6 +82,9 @@ func Markdown(bs []otlpout.Batch) string {
 				doctor = append(doctor, fmt.Sprintf("- %s `%s`: %s", l.SeverityText,
 					strAttr(l.Attributes, semconv.PitcrewDoctorCheck), esc(l.Body.GetStringValue())))
 			case semconv.PitcrewNosyncVerdict:
+				if l.TimeUnixNano < cutoff {
+					continue
+				}
 				for _, kv := range l.Attributes {
 					if kv.Key == semconv.PitcrewNosyncSavingMax {
 						saving += kv.Value.GetDoubleValue()
@@ -77,6 +105,9 @@ func Markdown(bs []otlpout.Batch) string {
 				continue
 			}
 			for _, p := range points(m) {
+				if p.GetTimeUnixNano() < cutoff {
+					continue
+				}
 				name := strAttr(p.Attributes, "process.executable.name")
 				if progs[name] == nil {
 					progs[name] = &prog{name: name}

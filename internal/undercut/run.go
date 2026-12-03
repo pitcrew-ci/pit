@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"time"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
@@ -117,6 +118,13 @@ func kv(k, v string) *commonpb.KeyValue {
 func record(c ci.Context, o Options, results []Result) error {
 	now := uint64(time.Now().UnixNano())
 	var logs []*logspb.LogRecord
+	// Outside GitHub Actions, the results file lives after the job. A run id
+	// lets pit summary show only the latest call. In GitHub Actions, one job
+	// has one results folder, so the records have no run id.
+	run := ""
+	if !c.InActions {
+		run = strconv.FormatUint(now, 10)
+	}
 	for _, r := range results {
 		sev, text := logspb.SeverityNumber_SEVERITY_NUMBER_INFO, "INFO"
 		switch {
@@ -128,6 +136,9 @@ func record(c ci.Context, o Options, results []Result) error {
 		var attrs []*commonpb.KeyValue
 		if o.Profile != "" { // a revert run has no profile
 			attrs = append(attrs, kv(semconv.PitcrewUndercutProfile, o.Profile))
+		}
+		if run != "" {
+			attrs = append(attrs, kv(semconv.PitcrewUndercutRun, run))
 		}
 		attrs = append(attrs,
 			kv(semconv.PitcrewUndercutAction, r.Action),
@@ -149,6 +160,10 @@ func record(c ci.Context, o Options, results []Result) error {
 			Body:       &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "profile: " + o.Profile}},
 			Attributes: []*commonpb.KeyValue{kv(semconv.PitcrewUndercutProfile, o.Profile)},
 		})
+		if run != "" {
+			l := logs[len(logs)-1]
+			l.Attributes = append(l.Attributes, kv(semconv.PitcrewUndercutRun, run))
+		}
 	}
 	b := otlpout.Batch{
 		Resource: otlpout.NewResource(c, o.Version),

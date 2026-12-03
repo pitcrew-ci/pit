@@ -81,6 +81,11 @@ groups:
         stability: development
         brief: Short reason explaining why an action was skipped or failed.
         examples: ["no sudo"]
+      - id: pitcrew.undercut.run
+        type: string
+        stability: development
+        brief: Identifier of one pit undercut call outside GitHub Actions. All records of one call have the same value. pit summary shows only the latest value.
+        examples: ["1796335200123456789"]
 
   - id: registry.pitcrew.nosync
     type: attribute_group
@@ -198,6 +203,8 @@ groups:
       - ref: pitcrew.undercut.result
         requirement_level: required
       - ref: pitcrew.undercut.reason
+        requirement_level: opt_in
+      - ref: pitcrew.undercut.run
         requirement_level: opt_in
 
   - id: event.pitcrew.nosync.verdict

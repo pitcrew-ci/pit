@@ -179,3 +179,32 @@ func TestMarkdownNoVerdictWithoutCountData(t *testing.T) {
 		t.Fatalf("unexpected verdict:\n%s", md)
 	}
 }
+
+func runBatch(run string, ts uint64, action string) otlpout.Batch {
+	attrs := []*commonpb.KeyValue{
+		{Key: semconv.PitcrewUndercutAction, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: action}}},
+		{Key: semconv.PitcrewUndercutResult, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "applied"}}},
+	}
+	if run != "" {
+		attrs = append(attrs, &commonpb.KeyValue{Key: semconv.PitcrewUndercutRun, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: run}}})
+	}
+	return otlpout.Batch{Logs: []*logspb.LogRecord{{
+		TimeUnixNano: ts, EventName: semconv.PitcrewUndercutEvent, Attributes: attrs,
+		Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: action}},
+	}}}
+}
+
+func TestMarkdownLatestUndercutRunOnly(t *testing.T) {
+	bs := []otlpout.Batch{runBatch("100", 100, "nosync"), runBatch("200", 200, "tmpfs"), runBatch("200", 200, "hygiene")}
+	md := Markdown(bs)
+	if strings.Contains(md, "| nosync |") || !strings.Contains(md, "| tmpfs |") || !strings.Contains(md, "| hygiene |") {
+		t.Fatal(md)
+	}
+}
+
+func TestMarkdownKeepsRowsWithoutRunID(t *testing.T) {
+	bs := []otlpout.Batch{runBatch("", 100, "nosync"), runBatch("", 200, "nosync")}
+	if n := strings.Count(Markdown(bs), "| nosync |"); n != 2 {
+		t.Fatalf("want 2 rows, got %d", n)
+	}
+}
