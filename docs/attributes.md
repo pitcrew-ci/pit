@@ -12,7 +12,7 @@
 | `pitcrew.nosync.saving_max` | double | development | Upper bound, in seconds, of the time that skip mode saves. It is the counted calls times the measured time of one call. |
 | `pitcrew.probe.schema` | string | development | Schema version reported by the pitcrew probe. |
 | `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
-| `pitcrew.undercut.profile` | enum (`fast`, `durable`, `revert`) | development | Profile selected for the undercut run. |
+| `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
 | `pitcrew.undercut.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of an undercut action. |
 

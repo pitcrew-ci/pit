@@ -27,11 +27,17 @@ type fakeExec struct {
 	calls    []string
 	failSudo bool
 	active   map[string]bool
-	mounted  map[string]bool
+	failPref []string // a command that starts with one of these fails
 }
 
 func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
-	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	line := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	for _, p := range f.failPref {
+		if strings.HasPrefix(line, p) {
+			return errors.New("failed: " + p)
+		}
+	}
 	if name == "sudo" && f.failSudo {
 		return errors.New("sudo: a password is required")
 	}
@@ -40,12 +46,6 @@ func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
 			return nil
 		}
 		return errors.New("inactive")
-	}
-	if name == "mountpoint" && len(args) > 0 {
-		if f.mounted[args[len(args)-1]] {
-			return nil
-		}
-		return errors.New("not a mountpoint")
 	}
 	return nil
 }
@@ -265,10 +265,10 @@ func TestTmpfsAndHygieneCommands(t *testing.T) {
 	}
 	all := strings.Join(x.calls, "\n")
 	for _, want := range []string{
-		"sudo -n mkdir -p /x",
-		"sudo -n mount -t tmpfs -o size=64m,mode=1777 tmpfs /x",
-		"sudo -n systemctl stop man-db.timer",
-		"sudo -n systemctl mask man-db.timer",
+		"sudo -n mkdir -p -- /x",
+		"sudo -n mount -t tmpfs -o size=64m,mode=1777 pit-undercut /x",
+		"sudo -n systemctl stop -- man-db.timer",
+		"sudo -n systemctl mask --runtime -- man-db.timer",
 	} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("missing call %q in:\n%s", want, all)

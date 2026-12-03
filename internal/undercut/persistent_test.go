@@ -4,7 +4,10 @@ package undercut
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -58,9 +61,43 @@ func TestPersistentRefusesHostChanges(t *testing.T) {
 	}
 }
 
+func stateManifest() string {
+	return filepath.Join(os.Getenv("XDG_STATE_HOME"), "pitcrew", ManifestName)
+}
+
+// writeMountInfo points the mount table at a file with these lines.
+func writeMountInfo(t *testing.T, lines ...string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "mountinfo")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := mountInfoPath
+	mountInfoPath = p
+	t.Cleanup(func() { mountInfoPath = old })
+}
+
+func mountLine(dir, fstype, source string) string {
+	return "36 35 0:30 / " + dir + " rw,relatime shared:1 - " + fstype + " " + source + " rw,size=65536k"
+}
+
+func writeManifestFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPersistentAllowedWithFlag(t *testing.T) {
 	results := setup(t, false)
-	x := &fakeExec{active: map[string]bool{"apt-daily.timer": true}}
+	writeMountInfo(t)
+	x := &fakeExec{active: map[string]bool{"apt-daily.timer": true, "snapd.service": true}}
 	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
@@ -72,14 +109,34 @@ func TestPersistentAllowedWithFlag(t *testing.T) {
 	if r := find(res, "hygiene"); r == nil || r.Result != "applied" {
 		t.Errorf("hygiene = %+v", r)
 	}
-	data, err := os.ReadFile(results + "/" + ManifestName)
+	// The manifest is in the state folder, not in the results folder.
+	data, err := os.ReadFile(stateManifest())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"umount"`, `"/x"`, `"unmask"`, `"apt-daily.timer"`} {
-		if !strings.Contains(string(data), want) {
-			t.Errorf("manifest lacks %s: %s", want, data)
-		}
+	if _, err := os.Stat(filepath.Join(results, ManifestName)); err == nil {
+		t.Error("manifest in the results folder of a persistent runner")
+	}
+	var m manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	want := []Change{{"umount", "/x"}, {"unmask", "apt-daily.timer"}, {"unmask", "snapd.service"}}
+	if m.Version != 1 || !reflect.DeepEqual(m.Changes, want) {
+		t.Errorf("manifest = %+v, want %v", m, want)
+	}
+	wantCalls := []string{
+		"sudo -n mkdir -p -- /x",
+		"sudo -n mount -t tmpfs -o size=64m,mode=1777 pit-undercut /x",
+	}
+	for _, u := range HygieneUnits {
+		wantCalls = append(wantCalls, "systemctl is-active --quiet "+u)
+	}
+	wantCalls = append(wantCalls,
+		"sudo -n systemctl stop -- apt-daily.timer", "sudo -n systemctl mask --runtime -- apt-daily.timer",
+		"sudo -n systemctl stop -- snapd.service", "sudo -n systemctl mask --runtime -- snapd.service")
+	if !reflect.DeepEqual(x.calls, wantCalls) {
+		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(x.calls, "\n"), strings.Join(wantCalls, "\n"))
 	}
 }
 
@@ -117,31 +174,37 @@ func TestPersistentNosyncSkipBecomesCount(t *testing.T) {
 	}
 }
 
-func TestRevertUndoesAndIsIdempotent(t *testing.T) {
+func TestRevertOrderAndIdempotence(t *testing.T) {
 	results := setup(t, false)
+	writeMountInfo(t, mountLine("/x", "tmpfs", "pit-undercut"))
 	x := &fakeExec{active: map[string]bool{"apt-daily.timer": true, "snapd.service": true}}
 	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
-	rx := &fakeExec{mounted: map[string]bool{"/x": true}}
+	rx := &fakeExec{}
 	res, err := Revert(context.Background(), ci.Context{}, "test", rx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(rx.calls, "\n")
-	for _, want := range []string{"sudo -n umount /x", "sudo -n systemctl unmask apt-daily.timer", "sudo -n systemctl unmask snapd.service"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing call %q in:\n%s", want, joined)
-		}
+	// Newest first: the units in reverse order, then the tmpfs.
+	want := []string{
+		"sudo -n systemctl unmask -- snapd.service", "sudo -n systemctl start -- snapd.service",
+		"sudo -n systemctl unmask -- apt-daily.timer", "sudo -n systemctl start -- apt-daily.timer",
+		"sudo -n umount -- /x",
+	}
+	if !reflect.DeepEqual(rx.calls, want) {
+		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(rx.calls, "\n"), strings.Join(want, "\n"))
 	}
 	if len(res) != 3 {
 		t.Errorf("results = %+v", res)
 	}
-	if _, err := os.Stat(results + "/" + ManifestName); !os.IsNotExist(err) {
+	if _, err := os.Stat(stateManifest()); !os.IsNotExist(err) {
 		t.Errorf("manifest still there: %v", err)
 	}
-	// Second call: nothing to do, no command, no error.
+	if _, err := os.Stat(filepath.Join(results, ManifestName)); !os.IsNotExist(err) {
+		t.Errorf("manifest in the results folder: %v", err)
+	}
 	rx2 := &fakeExec{}
 	res, err = Revert(context.Background(), ci.Context{}, "test", rx2)
 	if err != nil || len(rx2.calls) != 0 {
@@ -152,37 +215,204 @@ func TestRevertUndoesAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestRevertKeepsFailedEntries(t *testing.T) {
+func TestRevertFindsTheResultsFolderManifest(t *testing.T) {
+	// A hosted run writes the manifest to the results folder.
 	results := setup(t, false)
+	writeMountInfo(t, mountLine("/x", "tmpfs", "pit-undercut"))
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}}
+	if _, err := Run(context.Background(), hosted(), o, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(results, ManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	rx := &fakeExec{}
+	if _, err := Revert(context.Background(), hosted(), "test", rx); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rx.calls, []string{"sudo -n umount -- /x"}) {
+		t.Errorf("calls = %v", rx.calls)
+	}
+}
+
+func TestRevertKeepsFailedEntriesForRetry(t *testing.T) {
+	setup(t, false)
+	writeMountInfo(t, mountLine("/x", "tmpfs", "pit-undercut"))
 	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
-	rx := &fakeExec{mounted: map[string]bool{"/x": true}, failSudo: true}
+	rx := &fakeExec{failPref: []string{"sudo -n umount"}}
 	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err == nil {
 		t.Fatal("want an error when umount fails")
 	}
-	if _, err := os.Stat(results + "/" + ManifestName); err != nil {
+	if _, err := os.Stat(stateManifest()); err != nil {
 		t.Fatalf("manifest must stay for a retry: %v", err)
 	}
-	rx = &fakeExec{mounted: map[string]bool{"/x": true}}
+	rx = &fakeExec{}
 	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestRevertSkipsUnmountedDir(t *testing.T) {
+func TestRevertDropsEntriesThatPitCannotHaveMade(t *testing.T) {
 	setup(t, false)
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
-	if _, err := Run(context.Background(), ci.Context{}, o, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+	writeMountInfo(t,
+		mountLine("/mnt", "ext4", "/dev/sda1"),
+		mountLine("/y", "tmpfs", "tmpfs"),
+		mountLine("/z", "tmpfs", "pit-undercut"),
+		mountLine("/z", "ext4", "/dev/sdb1")) // a later mount hides the tmpfs
+	body := `{"version":1,"changes":[
+	 {"kind":"unmask","target":"poweroff.target"},
+	 {"kind":"unmask","target":"--now"},
+	 {"kind":"mount","target":"/mnt"},
+	 {"kind":"umount","target":"/mnt"},
+	 {"kind":"umount","target":"/y"},
+	 {"kind":"umount","target":"/z"},
+	 {"kind":"umount","target":"relative/dir"},
+	 {"kind":"umount","target":"/a/../mnt"},
+	 {"kind":"umount","target":"-a"}]}`
+	writeManifestFile(t, stateManifest(), body, 0o600)
+	rx := &fakeExec{}
+	res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(rx.calls) != 0 {
+		t.Errorf("commands ran for bad entries: %v", rx.calls)
+	}
+	if len(res) != 9 {
+		t.Fatalf("results = %+v", res)
+	}
+	for _, r := range res {
+		if r.Result != "skipped" {
+			t.Errorf("result = %+v, want skipped", r)
+		}
+	}
+	if _, err := os.Stat(stateManifest()); !os.IsNotExist(err) {
+		t.Errorf("bad entries must be dropped, manifest still there: %v", err)
+	}
+}
+
+func TestRevertRefusesAnUntrustedManifest(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		mode os.FileMode
+	}{
+		"not JSON":       {"{nope", 0o600},
+		"wrong version":  {`{"version":2,"changes":[{"kind":"unmask","target":"snapd.service"}]}`, 0o600},
+		"no version":     {`{"changes":[{"kind":"unmask","target":"snapd.service"}]}`, 0o600},
+		"group writable": {`{"version":1,"changes":[{"kind":"unmask","target":"snapd.service"}]}`, 0o660},
+		"world writable": {`{"version":1,"changes":[{"kind":"unmask","target":"snapd.service"}]}`, 0o666},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			setup(t, false)
+			writeManifestFile(t, stateManifest(), tc.body, tc.mode)
+			rx := &fakeExec{}
+			res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if len(rx.calls) != 0 {
+				t.Errorf("commands ran: %v", rx.calls)
+			}
+			if len(res) != 1 || res[0].Result != "failed" || !strings.Contains(res[0].Reason, "refused") {
+				t.Errorf("results = %+v", res)
+			}
+			if _, err := os.Stat(stateManifest()); err != nil {
+				t.Errorf("pit must keep a manifest that it refuses: %v", err)
+			}
+		})
+	}
+}
+
+func TestRevertRefusesASymlinkManifest(t *testing.T) {
+	setup(t, false)
+	target := filepath.Join(t.TempDir(), "real.json")
+	writeManifestFile(t, target, `{"version":1,"changes":[]}`, 0o600)
+	if err := os.MkdirAll(filepath.Dir(stateManifest()), 0o750); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.Symlink(target, stateManifest()); err != nil {
+		t.Skip("no symlink: ", err)
+	}
+	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}); err == nil {
+		t.Fatal("want an error for a symlink")
+	}
+}
+
+func TestFailedMountLeavesNoEntry(t *testing.T) {
+	setup(t, false)
+	writeMountInfo(t, mountLine("/x", "ext4", "/dev/sda1")) // an older mount at /x
+	x := &fakeExec{failPref: []string{"sudo -n mount"}}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
+	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := find(res, "tmpfs"); r == nil || r.Result != "failed" {
+		t.Fatalf("tmpfs = %+v", r)
 	}
 	rx := &fakeExec{}
 	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(rx.calls, "\n"), "umount") {
-		t.Errorf("umount of a dir that is not mounted: %v", rx.calls)
+	if len(rx.calls) != 0 {
+		t.Errorf("revert unmounted an older mount: %v", rx.calls)
+	}
+}
+
+func TestSecondRunDoesNotStackAMount(t *testing.T) {
+	setup(t, false)
+	writeMountInfo(t, mountLine("/x", "tmpfs", "pit-undercut"))
+	x := &fakeExec{}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
+	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(x.calls) != 0 {
+		t.Errorf("commands ran for a directory that has a pit tmpfs: %v", x.calls)
+	}
+	if r := find(res, "tmpfs"); r == nil || r.Result != "applied" || !strings.Contains(r.Reason, "already mounted") {
+		t.Errorf("tmpfs = %+v", r)
+	}
+}
+
+func TestStopFailureLeavesNoEntry(t *testing.T) {
+	setup(t, false)
+	x := &fakeExec{active: map[string]bool{"snapd.service": true}, failPref: []string{"sudo -n systemctl stop"}}
+	o := Options{Profile: "fast", Nosync: "off", Hygiene: true, AllowPersistent: true}
+	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stateManifest()); !os.IsNotExist(err) {
+		t.Errorf("manifest for a unit that pit did not stop: %v", err)
+	}
+}
+
+func TestStrictFailsForBlockedActionsOnPersistentRunner(t *testing.T) {
+	setup(t, false)
+	o := Options{Profile: "fast", Nosync: "off", Hygiene: true, Strict: true}
+	x := &fakeExec{}
+	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err == nil {
+		t.Fatal("--strict must fail when a requested action is refused")
+	}
+	if len(x.calls) != 0 {
+		t.Errorf("commands ran: %v", x.calls)
+	}
+}
+
+func TestMountInfoParsing(t *testing.T) {
+	writeMountInfo(t,
+		`40 1 0:31 / /with\040space rw - tmpfs pit-undercut rw`,
+		mountLine("/a", "tmpfs", "pit-undercut"))
+	if ok, err := isPitTmpfs("/with space"); err != nil || !ok {
+		t.Errorf("escaped mount point: %v %v", ok, err)
+	}
+	if ok, _ := isPitTmpfs("/b"); ok {
+		t.Error("unknown dir")
 	}
 }
 

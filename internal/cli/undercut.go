@@ -34,12 +34,17 @@ only the environment of the job, so it stays on.
 
 pit records each host change in the revert manifest (undercut-revert.json)
 in the results folder. Run pit undercut --revert to undo the changes. It is
-safe to run it more than once.`,
+safe to run it more than once.
+On a persistent runner, the manifest is in the state folder
+($XDG_STATE_HOME/pitcrew or ~/.local/state/pitcrew), because the runner
+empties RUNNER_TEMP after each job. A mask is a runtime mask: a reboot
+removes it. Use --ephemeral (or PIT_RUNNER_EPHEMERAL=1) on a runner that
+ends with the job, for example an ARC pod.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if revert {
-				if hygiene || len(tmpfs) > 0 || persistent {
-					return usageErr(fmt.Errorf("--revert does not combine with --hygiene, --tmpfs or --allow-persistent"))
+				if cmd.Flags().NFlag() > 1 {
+					return usageErr(fmt.Errorf("--revert does not combine with other options"))
 				}
 				c := ci.Detect(os.Getenv)
 				res, err := undercut.Revert(cmd.Context(), c, version, undercut.OSExec{})
@@ -57,7 +62,7 @@ safe to run it more than once.`,
 			o := undercut.Options{
 				Profile: profile, Nosync: nosync, Hygiene: hygiene,
 				CheckBins: bins, AllowFork: fork, Strict: strict, Version: version,
-				AllowPersistent: persistent,
+				AllowPersistent: persistent || os.Getenv("PIT_RUNNER_EPHEMERAL") == "1",
 			}
 			for _, s := range tmpfs {
 				t, err := undercut.ParseTmpfs(s)
@@ -83,6 +88,7 @@ safe to run it more than once.`,
 	f.BoolVar(&fork, "allow-fork", false, "keep the fast profile for pull requests from forks")
 	f.BoolVar(&strict, "strict", false, "exit 1 when an action is skipped or fails")
 	f.BoolVar(&persistent, "allow-persistent", false, "allow host changes (tmpfs, hygiene) and nosync skip on a persistent runner")
+	f.BoolVar(&persistent, "ephemeral", false, "same as --allow-persistent: this runner ends with the job (also PIT_RUNNER_EPHEMERAL=1)")
 	f.BoolVar(&revert, "revert", false, "undo the host changes that pit recorded (safe to repeat)")
 	return cmd
 }

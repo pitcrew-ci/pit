@@ -50,3 +50,13 @@ func TestUndercutHelpNamesPersistentFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestUndercutRevertRejectsAnyOtherOption(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	for _, extra := range [][]string{{"--allow-persistent"}, {"--ephemeral"}, {"--strict"}, {"--nosync", "count"}, {"--profile", "durable"}, {"--allow-fork"}} {
+		args := append([]string{"undercut", "--revert"}, extra...)
+		if _, err := runRoot(t, args...); err == nil || ExitCode(err) != 2 {
+			t.Errorf("%v: err = %v, want exit code 2", args, err)
+		}
+	}
+}

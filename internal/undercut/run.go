@@ -125,17 +125,20 @@ func record(c ci.Context, o Options, results []Result) error {
 		case r.Action == "fork_guard" || r.Result == "skipped":
 			sev, text = logspb.SeverityNumber_SEVERITY_NUMBER_WARN, "WARN"
 		}
+		var attrs []*commonpb.KeyValue
+		if o.Profile != "" { // a revert run has no profile
+			attrs = append(attrs, kv(semconv.PitcrewUndercutProfile, o.Profile))
+		}
+		attrs = append(attrs,
+			kv(semconv.PitcrewUndercutAction, r.Action),
+			kv(semconv.PitcrewUndercutResult, r.Result),
+			kv(semconv.PitcrewUndercutReason, r.Reason))
 		logs = append(logs, &logspb.LogRecord{
 			TimeUnixNano: now, ObservedTimeUnixNano: now,
 			SeverityNumber: sev, SeverityText: text,
-			EventName: semconv.PitcrewUndercutEvent,
-			Body:      &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: r.Action + ": " + r.Result}},
-			Attributes: []*commonpb.KeyValue{
-				kv(semconv.PitcrewUndercutProfile, o.Profile),
-				kv(semconv.PitcrewUndercutAction, r.Action),
-				kv(semconv.PitcrewUndercutResult, r.Result),
-				kv(semconv.PitcrewUndercutReason, r.Reason),
-			},
+			EventName:  semconv.PitcrewUndercutEvent,
+			Body:       &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: r.Action + ": " + r.Result}},
+			Attributes: attrs,
 		})
 	}
 	if len(results) == 0 {

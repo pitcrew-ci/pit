@@ -86,6 +86,23 @@ func ResultsDir(c Context, getenv func(string) string) string {
 	return filepath.Join(home, ".local", "state", "pitcrew")
 }
 
+// StateDir returns the folder for state that must live after the job, for
+// example the undercut revert manifest. The runner empties RUNNER_TEMP after
+// each job, so this folder is never under it.
+func StateDir(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if xdg := getenv("XDG_STATE_HOME"); xdg != "" {
+		return filepath.Join(xdg, "pitcrew")
+	}
+	home := getenv("HOME")
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	return filepath.Join(home, ".local", "state", "pitcrew")
+}
+
 // ResultsFileName is the name of the results file in the results folder.
 const ResultsFileName = "results.otlp.jsonl"
 

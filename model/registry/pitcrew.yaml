@@ -17,10 +17,6 @@ groups:
               value: durable
               brief: Durable profile without disk flush bypass.
               stability: development
-            - id: revert
-              value: revert
-              brief: Run of pit undercut --revert, which undoes recorded host changes.
-              stability: development
         stability: development
         brief: Profile selected for the undercut run.
         examples: ["fast"]
@@ -191,7 +187,7 @@ groups:
     brief: Records the outcome of a single undercut action.
     attributes:
       - ref: pitcrew.undercut.profile
-        requirement_level: required
+        requirement_level: recommended
       - ref: pitcrew.undercut.action
         requirement_level: required
       - ref: pitcrew.undercut.result

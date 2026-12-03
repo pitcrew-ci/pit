@@ -56,7 +56,16 @@ On a persistent runner and without `--allow-persistent`:
 - pit skips `--tmpfs` and `--hygiene` and records a skipped action with the reason.
 - pit uses the `--nosync` mode `count` in place of `skip`. A crash with skip mode can leave a bad local cache. The nosync library changes only the environment of the job, so it stays on.
 
-pit records each host change in `undercut-revert.json` in the results folder, before it makes the change. Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. A failed revert step stays in the manifest for the next run. An unmount of a directory that is not mounted is skipped.
+pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it.
+
+Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. It does not combine with other options. Revert undoes only what pit can have made:
+
+- A unit must be in the list of `--hygiene`.
+- A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
+- pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
+- pit drops an entry that fails these checks. A failed command stays in the manifest for the next run.
+
+pit does not remove a directory that `mkdir -p` made. On a runner that ends with the job (for example an ARC pod), use `--ephemeral` or `PIT_RUNNER_EPHEMERAL=1` in place of `--allow-persistent`.
 
 ### pit telemetry
 
