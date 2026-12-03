@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
+	"github.com/pitcrew-ci/pit/internal/fetch"
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 )
 
@@ -58,21 +59,21 @@ func setup(t *testing.T, tamper bool) (results string) {
 	if tamper {
 		hexSum = strings.Repeat("0", 64)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "SHA256SUMS") {
-			for _, libc := range []string{"glibc", "musl"} {
-				for _, m := range []string{"x86_64", "aarch64"} {
-					fmt.Fprintf(w, "%s  libnosync-%s-%s.so\n", hexSum, libc, m)
-				}
-			}
-			return
+	pins := map[string]string{}
+	for _, libc := range []string{"glibc", "musl"} {
+		for _, m := range []string{"x86_64", "aarch64"} {
+			pins[fetch.Key(fetch.Tool{Repo: "libnosync", Tag: fetch.LibnosyncTag, File: fmt.Sprintf("libnosync-%s-%s.so", libc, m)})] = hexSum
 		}
+	}
+	t.Cleanup(fetch.SetPinnedForTest(pins))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("PIT_RELEASE_BASE", srv.URL)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	results = t.TempDir()
 	t.Setenv("PIT_DIR", results)
 	return results

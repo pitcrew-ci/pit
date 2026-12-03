@@ -32,6 +32,10 @@ jobs:
         run: |
           bash scripts/semconv.sh generate
           git diff --exit-code -- internal/semconv docs/attributes.md
+      - name: Check the pinned checksums
+        run: |
+          bash scripts/gen-sums.sh
+          git diff --exit-code -- internal/fetch/sums.go
 
   build:
     strategy:

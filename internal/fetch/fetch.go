@@ -3,8 +3,6 @@
 package fetch
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -48,7 +46,11 @@ func CacheDir(getenv func(string) string) string {
 	return filepath.Join(home, ".cache", "pitcrew")
 }
 
-// Get downloads and verifies a release artifact, caching it under cacheDir.
+// Get returns the path of a verified release artifact, cached under cacheDir.
+// pit compares the file with the checksum that is pinned in the binary
+// (see sums.go). It never downloads SHA256SUMS, so a cache hit needs no
+// network, and a changed cache file or a changed release asset gives an error
+// or a new download, never a silent use.
 func Get(ctx context.Context, t Tool, cacheDir string) (string, error) {
 	if err := validateTool(t); err != nil {
 		return "", err
@@ -56,36 +58,15 @@ func Get(ctx context.Context, t Tool, cacheDir string) (string, error) {
 	if cacheDir == "" {
 		cacheDir = CacheDir(os.Getenv)
 	}
+	wantSum, ok := pinnedSum(t)
+	if !ok {
+		return "", fmt.Errorf("no pinned checksum for %s/%s/%s: run scripts/gen-sums.sh", t.Repo, t.Tag, t.File)
+	}
 
 	destDir := filepath.Join(cacheDir, t.Repo, t.Tag)
 	destPath := filepath.Join(destDir, t.File)
-	sumsPath := filepath.Join(destDir, sumsName)
-
-	// Offline path: the cache holds the SHA256SUMS that verified the file
-	// at download time. When the cached file still matches it, pit needs no network.
-	if stored, err := os.ReadFile(sumsPath); err == nil {
-		if want, ok := lookupChecksum(stored, t.File); ok {
-			if match, err := fileMatchesSum(destPath, want); err == nil && match {
-				return destPath, nil
-			}
-		}
-	}
-
-	client := &http.Client{Timeout: 30 * time.Second}
-	base := releaseBaseURL(t)
-
-	sumsData, err := fetchBytes(ctx, client, base+sumsName)
-	if err != nil {
-		return "", fmt.Errorf("download SHA256SUMS: %w", err)
-	}
-
-	wantSum, ok := lookupChecksum(sumsData, t.File)
-	if !ok {
-		return "", fmt.Errorf("file %q not found in SHA256SUMS", t.File)
-	}
 
 	if match, err := fileMatchesSum(destPath, wantSum); err == nil && match {
-		storeSums(destDir, sumsPath, sumsData)
 		return destPath, nil
 	} else if err == nil && !match {
 		_ = os.Remove(destPath)
@@ -94,6 +75,8 @@ func Get(ctx context.Context, t Tool, cacheDir string) (string, error) {
 	if err := os.MkdirAll(destDir, 0o750); err != nil {
 		return "", err
 	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	base := releaseBaseURL(t)
 
 	tmpPath, gotSum, err := downloadToTemp(ctx, client, base+t.File, destDir)
 	if err != nil {
@@ -114,26 +97,7 @@ func Get(ctx context.Context, t Tool, cacheDir string) (string, error) {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	storeSums(destDir, sumsPath, sumsData)
 	return destPath, nil
-}
-
-// sumsName is the name of the checksum file in the release and in the cache.
-const sumsName = "SHA256SUMS"
-
-// storeSums saves the SHA256SUMS that verified a file, for later offline runs.
-// It is best effort: a write failure only means that the next run asks the network.
-func storeSums(dir, path string, data []byte) {
-	tmp, err := os.CreateTemp(dir, ".pit-sums-*")
-	if err != nil {
-		return
-	}
-	name := tmp.Name()
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Rename(name, path) != nil {
-		_ = os.Remove(name)
-	}
 }
 
 func validateTool(t Tool) error {
@@ -157,33 +121,6 @@ func releaseBaseURL(t Tool) string {
 	return fmt.Sprintf("https://github.com/pitcrew-ci/%s/releases/download/%s/", t.Repo, t.Tag)
 }
 
-func lookupChecksum(data []byte, filename string) (string, bool) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		sum := strings.ToLower(fields[0])
-		if len(sum) != 64 {
-			continue
-		}
-		if _, err := hex.DecodeString(sum); err != nil {
-			continue
-		}
-		name := strings.TrimPrefix(fields[1], "*")
-		name = strings.TrimPrefix(name, "./")
-		if name == filename {
-			return sum, true
-		}
-	}
-	return "", false
-}
-
 func fileMatchesSum(path string, wantSum string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -197,42 +134,6 @@ func fileMatchesSum(path string, wantSum string) (bool, error) {
 	}
 	got := hex.EncodeToString(h.Sum(nil))
 	return strings.EqualFold(got, wantSum), nil
-}
-
-func fetchBytes(ctx context.Context, client *http.Client, url string) ([]byte, error) {
-	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		data, retryable, err := fetchBytesOnce(ctx, client, url)
-		if err == nil {
-			return data, nil
-		}
-		lastErr = err
-		if !retryable || ctx.Err() != nil {
-			break
-		}
-	}
-	return nil, lastErr
-}
-
-func fetchBytesOnce(ctx context.Context, client *http.Client, url string) ([]byte, bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, true, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, true, err
-	}
-	return data, false, nil
 }
 
 func downloadToTemp(ctx context.Context, client *http.Client, url string, dir string) (string, string, error) {
