@@ -10,6 +10,22 @@ import (
 
 const maxMarkdownRows = 50
 
+// RunCounts returns the count of baseline runs and recent runs for runs runs that were read.
+func RunCounts(o Options, runs int) (baseline, recent int) {
+	recent = o.Recent
+	if recent > runs {
+		recent = runs
+	}
+	baseline = runs - recent
+	if baseline < 0 {
+		baseline = 0
+	}
+	if o.MaxRuns > 0 && baseline > o.MaxRuns {
+		baseline = o.MaxRuns
+	}
+	return baseline, recent
+}
+
 // Markdown writes the table for the job summary.
 // The argument runs is the count of runs that were read. The baseline count in
 // the header is the number of runs without the recent runs, limited by MaxRuns.
@@ -20,17 +36,7 @@ func Markdown(rows []Row, o Options, runs int) string {
 		b.WriteString("No step durations found.\n")
 		return b.String()
 	}
-	recent := o.Recent
-	if recent > runs {
-		recent = runs
-	}
-	baseline := runs - recent
-	if baseline < 0 {
-		baseline = 0
-	}
-	if o.MaxRuns > 0 && baseline > o.MaxRuns {
-		baseline = o.MaxRuns
-	}
+	baseline, recent := RunCounts(o, runs)
 	fmt.Fprintf(&b, "Baseline: %d runs. Recent: %d runs. Threshold: %s%% on %s.\n\n", baseline, recent, trimFloat(o.ThresholdPct), o.Stat)
 
 	regressions, fewRuns := 0, 0
