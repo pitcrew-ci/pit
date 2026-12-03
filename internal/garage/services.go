@@ -63,22 +63,27 @@ func imageTag(image string) string {
 	return image[i+1:]
 }
 
-// tmpfsDirs returns the tmpfs folders for a services entry. PostgreSQL 18
-// and later keep the data in a versioned folder below /var/lib/postgresql.
-// An empty tag means the latest image, which is 18 or later.
-func tmpfsDirs(p Preset) []string {
+// TmpfsDirs returns the tmpfs folders of a preset. Every format uses it.
+// The PostgreSQL images declare a VOLUME at the data path. Up to 17 it is
+// /var/lib/postgresql/data. A tmpfs on the parent folder would be hidden
+// by that volume. From 18 on the data is in a versioned folder below
+// /var/lib/postgresql, and that folder is the volume. A tag with no
+// leading number (none, latest, alpine) means the latest image, which is 18.
+func TmpfsDirs(p Preset) []string {
 	if p.Name != "postgres" {
 		return p.Tmpfs
 	}
-	tag := imageTag(p.Image)
-	if tag == "" || tag == "latest" {
-		return []string{"/var/lib/postgresql"}
+	digits := imageTag(p.Image)
+	n := 0
+	for n < len(digits) && digits[n] >= '0' && digits[n] <= '9' {
+		n++
 	}
-	major, err := strconv.Atoi(strings.SplitN(tag, ".", 2)[0])
-	if err == nil && major >= 18 {
-		return []string{"/var/lib/postgresql"}
+	if n > 0 {
+		if major, err := strconv.Atoi(digits[:n]); err == nil && major < 18 {
+			return p.Tmpfs
+		}
 	}
-	return p.Tmpfs
+	return []string{"/var/lib/postgresql"}
 }
 
 func scalar(s string) (string, error) {
@@ -153,7 +158,7 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	sb.WriteString(fmt.Sprintf("    ports:\n      - \"%d:%d\"\n", spec.Port, spec.Port))
 	var opts []string
 	if !o.NoTmpfs {
-		for _, d := range tmpfsDirs(p) {
+		for _, d := range TmpfsDirs(p) {
 			opts = append(opts, "--tmpfs "+d+":rw,size="+size)
 		}
 	}

@@ -118,3 +118,36 @@ func TestFormatServicesDefault(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+func TestTmpfsDirsByVersion(t *testing.T) {
+	old, new18 := "/var/lib/postgresql/data", "/var/lib/postgresql"
+	for v, want := range map[string]string{
+		"16": old, "17": old, "17.6-bookworm": old, "9.6": old,
+		"18": new18, "": new18, "latest": new18, "18-alpine": new18, "19": new18, "alpine": new18,
+	} {
+		p, _ := Get("postgres", v)
+		got := TmpfsDirs(p)
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("version %q: %v, want %s", v, got, want)
+		}
+	}
+	m, _ := Get("mysql", "8")
+	if d := TmpfsDirs(m); len(d) != 1 || d[0] != "/var/lib/mysql" {
+		t.Fatal(d)
+	}
+}
+
+func TestAllFormatsUseVersionAwareTmpfs(t *testing.T) {
+	for v, want := range map[string]string{"17": "/var/lib/postgresql/data", "18": "/var/lib/postgresql"} {
+		p, _ := Get("postgres", v)
+		for _, f := range []string{"docker-args", "compose", "services"} {
+			out, err := Format(p, f)
+			if err != nil || !strings.Contains(out, want) {
+				t.Fatalf("%s %s: %v\n%s", v, f, err, out)
+			}
+			if v == "18" && strings.Contains(out, "/var/lib/postgresql/data") {
+				t.Fatalf("%s %s uses the old path:\n%s", v, f, out)
+			}
+		}
+	}
+}

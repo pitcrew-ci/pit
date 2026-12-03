@@ -92,7 +92,7 @@ func Format(p Preset, format string) (string, error) {
 	switch format {
 	case "docker-args":
 		var parts []string
-		for _, t := range p.Tmpfs {
+		for _, t := range TmpfsDirs(p) {
 			parts = append(parts, "--tmpfs", quote(t))
 		}
 		for _, k := range sortedKeys(p.Env) {
@@ -117,8 +117,8 @@ func Format(p Preset, format string) (string, error) {
 		if len(p.Env) > 0 {
 			svc["environment"] = p.Env
 		}
-		if len(p.Tmpfs) > 0 {
-			svc["tmpfs"] = p.Tmpfs
+		if d := TmpfsDirs(p); len(d) > 0 {
+			svc["tmpfs"] = d
 		}
 		data, err := yaml.Marshal(map[string]any{"services": map[string]any{p.Name: svc}})
 		if err != nil {
