@@ -519,3 +519,119 @@ func TestNosyncNoDoublePreload(t *testing.T) {
 		t.Fatalf("old value lost:\n%s", data)
 	}
 }
+
+// ramExec returns a fake Exec for a host with 7 GiB of memory. hdiutil
+// prints dev.
+func ramExec(dev string) *fakeExec {
+	return &fakeExec{outputs: map[string]string{
+		"sysctl -n hw.memsize":                 "7516192768\n",
+		"hdiutil attach -nomount ram://524288": dev,
+	}}
+}
+
+func TestRamdiskCommands(t *testing.T) {
+	setup(t, false)
+	x := ramExec("/dev/disk4          \t\n")
+	o := Options{Profile: "fast", Nosync: "off", OS: "macos", Tmpfs: []TmpfsSpec{{"/x", 256}}, AllowPersistent: true}
+	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"sysctl -n hw.memsize",
+		"hdiutil attach -nomount ram://524288",
+		"newfs_hfs -v pitcrew /dev/disk4",
+		"sudo -n mkdir -p /x",
+		"sudo -n mount -t hfs -o noatime,nobrowse /dev/disk4 /x",
+		"sudo -n chmod 1777 /x",
+	}
+	if strings.Join(x.calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls:\n%s", strings.Join(x.calls, "\n"))
+	}
+	if len(res) != 1 || res[0] != (Result{"ramdisk", "applied", "/x, 256 MiB, hfs, device /dev/disk4"}) {
+		t.Fatalf("results %+v", res)
+	}
+}
+
+func TestRamdiskTooLarge(t *testing.T) {
+	x := ramExec("/dev/disk4\n")
+	r := applyRamdisk(context.Background(), x, TmpfsSpec{"/x", 4096})
+	if r.Result != "skipped" || r.Reason != "4096 MiB is more than 50 % of the memory (7168 MiB)" {
+		t.Fatalf("result %+v", r)
+	}
+	if len(x.calls) != 1 || x.calls[0] != "sysctl -n hw.memsize" {
+		t.Fatalf("calls %v", x.calls)
+	}
+}
+
+func TestRamdiskNoMemorySize(t *testing.T) {
+	for _, out := range []string{"", "abc\n", "0\n"} {
+		x := &fakeExec{outputs: map[string]string{"sysctl -n hw.memsize": out}}
+		if out == "" {
+			x.outputs = nil // an error
+		}
+		r := applyRamdisk(context.Background(), x, TmpfsSpec{"/x", 256})
+		if r.Result != "skipped" || r.Reason != "cannot read the memory size" || len(x.calls) != 1 {
+			t.Fatalf("%q: result %+v, calls %v", out, r, x.calls)
+		}
+	}
+}
+
+func TestRamdiskDetachOnFailure(t *testing.T) {
+	for _, step := range []string{"newfs_hfs", "sudo -n mount", "sudo -n chmod"} {
+		x := ramExec("/dev/disk4\n")
+		x.failOn = step
+		r := applyRamdisk(context.Background(), x, TmpfsSpec{"/x", 256})
+		if r.Result != "failed" || !strings.HasSuffix(r.Reason, " failed for /x") {
+			t.Fatalf("%s: result %+v", step, r)
+		}
+		if last := x.calls[len(x.calls)-1]; last != "hdiutil detach /dev/disk4" {
+			t.Fatalf("%s: last call %q", step, last)
+		}
+	}
+}
+
+func TestRamdiskNoSudo(t *testing.T) {
+	x := ramExec("/dev/disk4\n")
+	x.failSudo = true
+	r := applyRamdisk(context.Background(), x, TmpfsSpec{"/x", 256})
+	if r.Result != "skipped" || r.Reason != "no root access: sudo -n failed for /x" {
+		t.Fatalf("result %+v", r)
+	}
+	if last := x.calls[len(x.calls)-1]; last != "hdiutil detach /dev/disk4" {
+		t.Fatalf("last call %q", last)
+	}
+}
+
+func TestRamdiskBadDevice(t *testing.T) {
+	x := ramExec("error\n")
+	r := applyRamdisk(context.Background(), x, TmpfsSpec{"/x", 256})
+	if r.Result != "failed" {
+		t.Fatalf("result %+v", r)
+	}
+	for _, c := range x.calls {
+		if strings.HasPrefix(c, "newfs_hfs") {
+			t.Fatal("newfs_hfs ran")
+		}
+	}
+}
+
+func TestRamdiskOtherSystem(t *testing.T) {
+	setup(t, false)
+	x := &fakeExec{}
+	o := Options{Profile: "fast", Nosync: "off", OS: "windows", Tmpfs: []TmpfsSpec{{"/x", 256}}, AllowPersistent: true}
+	res, _ := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if len(res) != 1 || res[0] != (Result{"tmpfs", "skipped", "no RAM disk support for windows"}) || len(x.calls) != 0 {
+		t.Fatalf("results %+v, calls %v", res, x.calls)
+	}
+}
+
+func TestRamdiskPersistentRunner(t *testing.T) {
+	setup(t, false)
+	x := ramExec("/dev/disk4\n")
+	o := Options{Profile: "fast", Nosync: "off", OS: "macos", Tmpfs: []TmpfsSpec{{"/x", 256}}}
+	res, _ := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if len(res) != 1 || res[0].Action != "ramdisk" || res[0].Result != "skipped" || len(x.calls) != 0 {
+		t.Fatalf("results %+v, calls %v", res, x.calls)
+	}
+}

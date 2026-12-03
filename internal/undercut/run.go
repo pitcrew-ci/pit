@@ -90,11 +90,22 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 		}
 		manifest := ManifestPath(c)
 		for _, t := range o.Tmpfs {
+			action := "tmpfs"
+			if o.OS == "macos" {
+				action = "ramdisk"
+			}
 			if persistent {
-				results = append(results, Result{"tmpfs", "skipped", persistentReason(c, t.Dir)})
+				results = append(results, Result{action, "skipped", persistentReason(c, t.Dir)})
 				continue
 			}
-			results = append(results, applyTmpfs(ctx, x, o.OS, t, manifest))
+			switch o.OS {
+			case "linux":
+				results = append(results, applyTmpfs(ctx, x, o.OS, t, manifest))
+			case "macos":
+				results = append(results, applyRamdisk(ctx, x, t))
+			default:
+				results = append(results, Result{"tmpfs", "skipped", "no RAM disk support for " + o.OS})
+			}
 		}
 		if o.Hygiene {
 			if persistent {

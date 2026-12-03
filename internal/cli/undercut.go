@@ -82,7 +82,7 @@ ends with the job, for example an ARC pod.`,
 	f := cmd.Flags()
 	f.StringVar(&profile, "profile", "fast", "fast or durable")
 	f.StringVar(&nosync, "nosync", "skip", "skip, count or off")
-	f.StringArrayVar(&tmpfs, "tmpfs", nil, "mount a tmpfs, DIR:SIZE (repeat for more)")
+	f.StringArrayVar(&tmpfs, "tmpfs", nil, "mount a tmpfs (a RAM disk on macOS), DIR:SIZE (repeat for more)")
 	f.BoolVar(&hygiene, "hygiene", false, "stop background units of the image")
 	f.StringArrayVar(&bins, "check-bin", []string{"go", "docker"}, "warn when this program is a static binary")
 	f.BoolVar(&fork, "allow-fork", false, "keep the fast profile for pull requests from forks")

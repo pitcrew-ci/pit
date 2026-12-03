@@ -54,6 +54,10 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   outside GitHub Actions removes the old record files (`PID-number.rec`) and
   `.last-convert` in its nosync folder. `pit undercut --revert` writes no run id.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
+  On macOS, pit makes a RAM disk with `hdiutil`, makes an HFS+ file system on it
+  and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
+  larger than 50 % of the memory. The result shows the device, for example
+  `/dev/disk4`. Use `hdiutil detach DEVICE` to remove the RAM disk.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
 - `--check-bin NAME` (repeat for more). Warns when the program is a static
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
