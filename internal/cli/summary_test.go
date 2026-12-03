@@ -290,6 +290,8 @@ func TestSummaryNoVerdictInSkipMode(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "fsync skip saves") {
 		t.Fatalf("verdict in skip mode:\n%s", out.String())
+	}
+}
 
 func TestGarageUsageExitCodes(t *testing.T) {
 	for _, args := range [][]string{

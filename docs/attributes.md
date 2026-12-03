@@ -7,6 +7,10 @@
 | Name | Type | Stability | Description |
 | --- | --- | --- | --- |
 | `pitcrew.doctor.check` | string | development | Name of the diagnostic check. |
+| `pitcrew.garage.reason` | string | development | Short reason explaining why a setting was skipped or failed. |
+| `pitcrew.garage.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of a garage apply action. |
+| `pitcrew.garage.service` | string | development | Preset name of the service that garage changed. |
+| `pitcrew.garage.setting` | string | development | Server setting that garage applied or skipped. The value restart means a container restart. |
 | `pitcrew.laps.baseline.count` | int | development | Count of baseline runs that have a value for the step. |
 | `pitcrew.laps.baseline.p50` | double | development | Median duration of the step in the baseline runs, in seconds. |
 | `pitcrew.laps.baseline.p95` | double | development | 95th percentile duration of the step in the baseline runs, in seconds. |
@@ -59,6 +63,7 @@
 | Name | Stability | Description |
 | --- | --- | --- |
 | `pitcrew.doctor.finding` | development | Records a finding from a telemetry doctor check. |
+| `pitcrew.garage.apply` | development | Records the outcome of a single garage apply action. |
 | `pitcrew.laps.verdict` | development | Records a regression or an improvement that pit laps found for one step. |
 | `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
 | `pitcrew.sectors.error` | development | Records that the command of a step did not start. The body holds a short reason. |

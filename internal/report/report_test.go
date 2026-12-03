@@ -235,6 +235,9 @@ func TestMarkdownRevertRunDoesNotHideApply(t *testing.T) {
 	bs := []otlpout.Batch{runBatch("100", 100, "nosync"), runBatch("", 200, "revert")}
 	md := Markdown(bs)
 	if !strings.Contains(md, "| nosync |") || !strings.Contains(md, "| revert |") {
+		t.Fatal(md)
+	}
+}
 
 func TestMarkdownGarageSection(t *testing.T) {
 	b := otlpout.Batch{Logs: []*logspb.LogRecord{{

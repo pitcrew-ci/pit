@@ -102,9 +102,14 @@ Prints CI-only settings for databases and services.
 ```sh
 pit garage list
 pit garage preset postgres --version 17 --format docker-args
+pit garage preset postgres --version 17 --format services
+pit garage apply postgres
 ```
 
-Formats: `docker-args`, `compose`, `env`. Presets: postgres, mysql,
+Formats: `docker-args`, `compose`, `env`, `services`. The `services` format
+prints a GitHub `services:` entry with a `command` key (`--no-command` for
+GitHub Enterprise Server). `pit garage apply` sets the server flags in a
+running container: postgres, mysql, mariadb, redis and valkey. Presets: postgres, mysql,
 mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
 
 ### pit summary
