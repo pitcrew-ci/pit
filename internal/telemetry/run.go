@@ -5,6 +5,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,11 +16,20 @@ import (
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
+// ErrNoBash is the error when bash is not in PATH. Alpine has no bash by default.
+var ErrNoBash = errors.New("the probe needs bash. Install it, for example: apk add bash")
+
+// lookPath is a variable so that a test can simulate a missing bash.
+var lookPath = exec.LookPath
+
 // Run runs bash probe.sh and returns the path of the sanitized JSON file.
 // The probe writes its raw output to a private temporary folder. Run passes
 // the raw JSON through Sanitize and writes only the result to the results
 // folder. The raw file and the raw summary never enter the results folder.
 func Run(ctx context.Context, c ci.Context, probePath string, args []string) (string, error) {
+	if _, err := lookPath("bash"); err != nil {
+		return "", ErrNoBash
+	}
 	dir := filepath.Join(ci.ResultsDir(c, os.Getenv), "probe")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
