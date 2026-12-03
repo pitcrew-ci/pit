@@ -80,8 +80,15 @@ func newExportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "Export the results as JSON, OTLP JSON, or to an OTLP endpoint.",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			// "--endpoint URL" gives the URL as a positional argument.
+			if len(args) == 1 {
+				if o.endpoint != endpointEnvSentinel {
+					return usageErr(fmt.Errorf("unexpected argument %q", args[0]))
+				}
+				o.endpoint = args[0]
+			}
 			if o.format != "json" && o.format != "otlp-json" {
 				return usageErr(fmt.Errorf("--format must be json or otlp-json"))
 			}

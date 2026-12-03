@@ -14,7 +14,6 @@ import (
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -30,10 +29,9 @@ func Lines(b Batch) ([][]byte, error) {
 	if len(b.Spans) > 0 {
 		msgs = append(msgs, b.toTraceRequest())
 	}
-	opts := protojson.MarshalOptions{Multiline: false}
 	var out [][]byte
 	for _, msg := range msgs {
-		data, err := opts.Marshal(msg)
+		data, err := marshalJSON(msg)
 		if err != nil {
 			return nil, err
 		}
@@ -57,6 +55,9 @@ func Append(path string, b Batch) error {
 	}
 
 	var buf bytes.Buffer
+	if needsNewline(path) {
+		buf.WriteByte('\n')
+	}
 	for _, data := range lines {
 		buf.Write(data)
 		buf.WriteByte('\n')
@@ -116,7 +117,7 @@ func parseJSONLine(line []byte) ([]Batch, bool) {
 
 	if _, ok := envelope["resourceLogs"]; ok {
 		var req collogspb.ExportLogsServiceRequest
-		if err := protojson.Unmarshal(line, &req); err != nil {
+		if err := unmarshalJSON(line, &req); err != nil {
 			return nil, false
 		}
 		var out []Batch
@@ -134,7 +135,7 @@ func parseJSONLine(line []byte) ([]Batch, bool) {
 
 	if _, ok := envelope["resourceMetrics"]; ok {
 		var req colmetricspb.ExportMetricsServiceRequest
-		if err := protojson.Unmarshal(line, &req); err != nil {
+		if err := unmarshalJSON(line, &req); err != nil {
 			return nil, false
 		}
 		var out []Batch
@@ -152,7 +153,7 @@ func parseJSONLine(line []byte) ([]Batch, bool) {
 
 	if _, ok := envelope["resourceSpans"]; ok {
 		var req coltracepb.ExportTraceServiceRequest
-		if err := protojson.Unmarshal(line, &req); err != nil {
+		if err := unmarshalJSON(line, &req); err != nil {
 			return nil, false
 		}
 		var out []Batch
@@ -169,4 +170,22 @@ func parseJSONLine(line []byte) ([]Batch, bool) {
 	}
 
 	return nil, false
+}
+
+// needsNewline reports whether the file ends in a partial line.
+func needsNewline(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() == 0 {
+		return false
+	}
+	last := make([]byte, 1)
+	if _, err := f.ReadAt(last, st.Size()-1); err != nil {
+		return false
+	}
+	return last[0] != '\n'
 }

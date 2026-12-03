@@ -15,7 +15,7 @@ func newGarageCmd() *cobra.Command {
 	g.AddCommand(&cobra.Command{
 		Use:   "list",
 		Short: "List the preset names.",
-		Args:  cobra.NoArgs,
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), strings.Join(garage.Names(), "\n"))
 			return err
@@ -25,7 +25,7 @@ func newGarageCmd() *cobra.Command {
 	p := &cobra.Command{
 		Use:   "preset NAME",
 		Short: "Print a preset.",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pr, err := garage.Get(args[0], version)
 			if err != nil {

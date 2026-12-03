@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -129,7 +128,7 @@ func postSignal(
 		body, err = proto.Marshal(msg)
 		contentType = "application/x-protobuf"
 	case ProtocolHTTPJSON:
-		body, err = (protojson.MarshalOptions{Multiline: false}).Marshal(msg)
+		body, err = marshalJSON(msg)
 		contentType = "application/json"
 	default:
 		return fmt.Errorf("unsupported OTLP protocol %q", protocol)

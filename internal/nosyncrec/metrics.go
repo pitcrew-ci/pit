@@ -13,14 +13,24 @@ import (
 
 type key struct{ comm, kind, mode string }
 
-// Metrics converts records to two cumulative sums: the number of calls and
-// the time in the calls (in seconds). It adds the values of all processes
-// with the same program, call kind and mode.
+// Metrics converts records to delta sums that start and end at now.
+// Use MetricsSince for a real interval.
 func Metrics(recs []Record, now time.Time) []*metricspb.Metric {
+	return MetricsSince(recs, now, now)
+}
+
+// MetricsSince converts records to two delta sums: the number of calls and
+// the time in the calls (in seconds), for the interval from start to now.
+// It adds the values of all processes with the same program, call kind and
+// mode. It leaves out kinds with no calls.
+func MetricsSince(recs []Record, start, now time.Time) []*metricspb.Metric {
 	calls := map[key]uint64{}
 	nanos := map[key]uint64{}
 	for _, r := range recs {
 		for kind, n := range r.Calls {
+			if n == 0 {
+				continue
+			}
 			k := key{r.Comm, kind, r.Mode}
 			calls[k] += n
 			nanos[k] += r.Nanos[kind]
@@ -45,6 +55,7 @@ func Metrics(recs []Record, now time.Time) []*metricspb.Metric {
 	})
 
 	ts := uint64(now.UnixNano())
+	st := uint64(start.UnixNano())
 	var cp []*metricspb.NumberDataPoint
 	var dp []*metricspb.NumberDataPoint
 	for _, k := range keys {
@@ -54,11 +65,11 @@ func Metrics(recs []Record, now time.Time) []*metricspb.Metric {
 			str(semconv.PitcrewNosyncMode, k.mode),
 		}
 		cp = append(cp, &metricspb.NumberDataPoint{
-			Attributes: attrs, TimeUnixNano: ts,
+			Attributes: attrs, StartTimeUnixNano: st, TimeUnixNano: ts,
 			Value: &metricspb.NumberDataPoint_AsInt{AsInt: int64(calls[k])},
 		})
 		dp = append(dp, &metricspb.NumberDataPoint{
-			Attributes: attrs, TimeUnixNano: ts,
+			Attributes: attrs, StartTimeUnixNano: st, TimeUnixNano: ts,
 			Value: &metricspb.NumberDataPoint_AsDouble{AsDouble: float64(nanos[k]) / 1e9},
 		})
 	}
@@ -68,7 +79,7 @@ func Metrics(recs []Record, now time.Time) []*metricspb.Metric {
 			Description: "Number of sync calls that libnosync handled.",
 			Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{
 				DataPoints: cp, IsMonotonic: true,
-				AggregationTemporality: metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE,
+				AggregationTemporality: metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA,
 			}},
 		},
 		{
@@ -76,7 +87,7 @@ func Metrics(recs []Record, now time.Time) []*metricspb.Metric {
 			Description: "Time that the sync calls took.",
 			Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{
 				DataPoints: dp, IsMonotonic: true,
-				AggregationTemporality: metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE,
+				AggregationTemporality: metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA,
 			}},
 		},
 	}

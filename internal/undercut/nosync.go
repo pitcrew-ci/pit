@@ -27,11 +27,18 @@ func applyNosync(ctx context.Context, c ci.Context, o Options, fsRoot string, ou
 	if err != nil {
 		return Result{"nosync", "failed", err.Error()}
 	}
+	if strings.ContainsAny(path, " :") {
+		return Result{"nosync", "skipped", "the library path holds a space or a colon, so LD_PRELOAD cannot use it"}
+	}
+	preload := path
+	if old := os.Getenv("LD_PRELOAD"); old != "" {
+		preload = path + " " + old
+	}
 	dir := filepath.Join(ci.ResultsDir(c, os.Getenv), "nosync")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Result{"nosync", "failed", err.Error()}
 	}
-	vars := [][2]string{{"LD_PRELOAD", path}, {"NOSYNC_MODE", o.Nosync}, {"NOSYNC_DIR", dir}}
+	vars := [][2]string{{"LD_PRELOAD", preload}, {"NOSYNC_MODE", o.Nosync}, {"NOSYNC_DIR", dir}}
 	if c.InActions && c.EnvFile != "" {
 		f, err := os.OpenFile(c.EnvFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {

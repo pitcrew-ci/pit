@@ -36,7 +36,7 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 - `--check-bin NAME` (repeat for more). Warns when the program is a static
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
 - `--allow-fork` keeps `fast` for pull requests from forks.
-- `--strict` exits with 1 when an action is skipped or fails.
+- `--strict` exits with 1 when an action fails, or when an action that you asked for is skipped. The static-binary warning never fails a strict run.
 
 ### pit telemetry
 
@@ -46,7 +46,7 @@ Runs the runner probe and records the runner facts. Then it checks the facts for
 pit telemetry --net --budget 120
 ```
 
-Options: `--disk-test`, `--net`, `--budget N`. The checks are
+Options: `--disk-test`, `--net`, `--budget N`, `--strict`. When the download or the probe fails, pit writes an ERROR log record and exits 0. With `--strict` it exits 1. The checks are
 `thp_always`, `apt_timers`, `docker_json_log`, `dns_ndots` and `cpu_quota`.
 
 ### pit garage
@@ -79,9 +79,13 @@ Writes the results as JSON, or sends them to an OTLP endpoint.
 pit export --format json --out results.json
 pit export --format otlp-json
 pit export --endpoint http://localhost:4318
+pit export --endpoint=http://localhost:4318
+pit export --endpoint
 ```
 
-`--endpoint` without a URL reads `OTEL_EXPORTER_OTLP_ENDPOINT`. An export
+The URL can follow `--endpoint` after a space or after `=`. With no URL, pit
+reads `OTEL_EXPORTER_OTLP_ENDPOINT`. The results file and `--format otlp-json`
+use the OTLP/JSON form (integer enums, hex trace and span IDs). An export
 error exits with 1.
 
 ### pit version

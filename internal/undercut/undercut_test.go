@@ -3,8 +3,10 @@
 package undercut
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -159,23 +161,58 @@ func TestNosyncOutsideActions(t *testing.T) {
 	}
 }
 
+// writeELF writes a minimal ELF64 file with one PT_INTERP header.
+func writeELF(t *testing.T, path, interp string) {
+	t.Helper()
+	var buf bytes.Buffer
+	ident := [16]byte{0x7f, 'E', 'L', 'F', 2, 1, 1}
+	data := append([]byte(interp), 0)
+	hdr := []any{
+		ident, uint16(3), uint16(62), uint32(1), uint64(0), uint64(64), uint64(0),
+		uint32(0), uint16(64), uint16(56), uint16(1), uint16(64), uint16(0), uint16(0),
+	}
+	for _, v := range hdr {
+		binary.Write(&buf, binary.LittleEndian, v)
+	}
+	ph := []any{uint32(3), uint32(4), uint64(120), uint64(120), uint64(120), uint64(len(data)), uint64(len(data)), uint64(1)}
+	for _, v := range ph {
+		binary.Write(&buf, binary.LittleEndian, v)
+	}
+	buf.Write(data)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, buf.Bytes(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLibcDetect(t *testing.T) {
 	root := t.TempDir()
 	if got := DetectLibc(root); got != "glibc" {
 		t.Fatalf("got %s", got)
 	}
+	// Fallback: no /bin/sh, but a musl loader file.
 	os.MkdirAll(filepath.Join(root, "lib"), 0o755)
 	os.WriteFile(filepath.Join(root, "lib", "ld-musl-x86_64.so.1"), nil, 0o644)
 	if got := DetectLibc(root); got != "musl" {
-		t.Fatalf("got %s", got)
+		t.Fatalf("fallback: got %s", got)
+	}
+	// A glibc /bin/sh wins over a musl file (a musl package on a glibc host).
+	writeELF(t, filepath.Join(root, "bin", "sh"), "/lib64/ld-linux-x86-64.so.2")
+	if got := DetectLibc(root); got != "glibc" {
+		t.Fatalf("glibc host with musl package: got %s", got)
+	}
+	// A musl /bin/sh.
+	musl := t.TempDir()
+	writeELF(t, filepath.Join(musl, "bin", "sh"), "/lib/ld-musl-x86_64.so.1")
+	if got := DetectLibc(musl); got != "musl" {
+		t.Fatalf("musl sh: got %s", got)
 	}
 }
 
 func TestMuslLibraryChosen(t *testing.T) {
 	setup(t, false)
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "lib"), 0o755)
-	os.WriteFile(filepath.Join(root, "lib", "ld-musl-x86_64.so.1"), nil, 0o644)
+	writeELF(t, filepath.Join(root, "bin", "sh"), "/lib/ld-musl-x86_64.so.1")
 	res, _ := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, root, &strings.Builder{})
 	if !strings.Contains(res[0].Reason, "libnosync-musl-") {
 		t.Fatalf("reason: %s", res[0].Reason)
@@ -312,5 +349,51 @@ func TestResultsLogged(t *testing.T) {
 	}
 	if n != len(res) {
 		t.Fatalf("%d log records for %d results", n, len(res))
+	}
+}
+
+func TestStrictIgnoresStaticCheckAndGuard(t *testing.T) {
+	setup(t, false)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.go")
+	os.WriteFile(src, []byte("package main\nfunc main(){}\n"), 0o644)
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	cmd := exec.Command("go", "build", "-o", filepath.Join(bin, "go"), src)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Setenv("PATH", bin)
+	o := Options{Profile: "fast", Nosync: "skip", Strict: true, CheckBins: []string{"go", "docker"}}
+	res, err := Run(context.Background(), ci.Context{}, o, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatalf("strict must pass: %v", err)
+	}
+	found := false
+	for _, r := range res {
+		if r.Action == "static_check" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("static check result missing")
+	}
+}
+
+func TestReasonHasNoHomePath(t *testing.T) {
+	setup(t, false)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// A cache folder below a regular file makes the download fail with a path in the error.
+	file := filepath.Join(home, "file")
+	os.WriteFile(file, []byte("x"), 0o600)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(file, "sub"))
+	res, err := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil || res[0].Result != "failed" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if strings.Contains(res[0].Reason, home) {
+		t.Fatalf("reason holds the home path: %s", res[0].Reason)
 	}
 }

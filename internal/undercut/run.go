@@ -61,11 +61,19 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 		}
 	}
 
+	for i := range results {
+		results[i].Reason = ci.Scrub(results[i].Reason, os.Getenv)
+	}
 	if err := record(c, o, results); err != nil {
 		return results, err
 	}
 	if o.Strict {
 		for _, r := range results {
+			// Strict fails on a failure, or on a skipped action that the user asked for.
+			// The static check and the fork guard never fail a strict run.
+			if r.Action == "static_check" || r.Action == "fork_guard" {
+				continue
+			}
 			if r.Result == "skipped" || r.Result == "failed" {
 				return results, fmt.Errorf("%s %s: %s", r.Action, r.Result, r.Reason)
 			}

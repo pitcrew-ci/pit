@@ -21,7 +21,7 @@ func newUndercutCmd(version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "undercut",
 		Short: "Make the job faster: no-sync library, tmpfs, hygiene.",
-		Args:  cobra.NoArgs,
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if profile != "fast" && profile != "durable" {
 				return usageErr(fmt.Errorf("--profile must be fast or durable"))

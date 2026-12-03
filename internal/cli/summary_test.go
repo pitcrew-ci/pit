@@ -137,3 +137,102 @@ func TestExportFormats(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestNosyncDeltasDoNotOverlap(t *testing.T) {
+	c, getenv, dir := setupResults(t)
+	if err := convertNosync(c, "test", getenv); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join("..", "nosyncrec", "testdata", "sqlite3-1.rec"))
+	os.WriteFile(filepath.Join(dir, "nosync", "sqlite3-1.rec"), b, 0o600)
+	if err := convertNosync(c, "test", getenv); err != nil {
+		t.Fatal(err)
+	}
+	bs, _, _ := otlpout.ReadFile(filepath.Join(dir, "results.otlp.jsonl"))
+	var starts, ends []uint64
+	for _, b := range bs {
+		for _, m := range b.Metrics {
+			if m.Name != "pitcrew.nosync.calls" {
+				continue
+			}
+			if m.GetSum().AggregationTemporality.String() != "AGGREGATION_TEMPORALITY_DELTA" {
+				t.Fatal("not delta")
+			}
+			p := m.GetSum().DataPoints[0]
+			starts = append(starts, p.StartTimeUnixNano)
+			ends = append(ends, p.TimeUnixNano)
+		}
+	}
+	if len(starts) != 2 {
+		t.Fatalf("want 2 batches, got %d", len(starts))
+	}
+	if starts[0] >= ends[0] || starts[1] < ends[0] || starts[1] >= ends[1] {
+		t.Fatalf("intervals overlap or are empty: %v %v", starts, ends)
+	}
+}
+
+func execArgs(t *testing.T, args ...string) error {
+	t.Helper()
+	root := NewRoot("test")
+	root.SetArgs(args)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	return root.Execute()
+}
+
+func TestExportEndpointForms(t *testing.T) {
+	c, getenv, dir := setupResults(t)
+	runSummary(c, "test", getenv, io.Discard)
+	t.Setenv("PIT_DIR", dir)
+	var mu sync.Mutex
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
+	for i, args := range [][]string{
+		{"export", "--endpoint=" + srv.URL},
+		{"export", "--endpoint", srv.URL},
+		{"export", "--endpoint"},
+	} {
+		if err := execArgs(t, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if hits != i+1 {
+			t.Fatalf("%v: hits=%d", args, hits)
+		}
+	}
+	if ExitCode(execArgs(t, "export", "stray")) != 2 {
+		t.Fatal("a stray argument must exit 2")
+	}
+}
+
+func TestUsageExitCodes(t *testing.T) {
+	for _, args := range [][]string{{"nope"}, {"undercut", "extra"}, {"summary", "x"}, {"garage", "preset"}} {
+		if code := ExitCode(execArgs(t, args...)); code != 2 {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+	}
+}
+
+func TestTelemetryFailureIsRecorded(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PIT_DIR", dir)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	if err := execArgs(t, "telemetry"); err != nil {
+		t.Fatalf("must exit 0: %v", err)
+	}
+	bs, _, err := otlpout.ReadFile(filepath.Join(dir, "results.otlp.jsonl"))
+	if err != nil || len(bs) != 1 || bs[0].Logs[0].SeverityText != "ERROR" {
+		t.Fatalf("no ERROR record: %v %v", err, bs)
+	}
+	if ExitCode(execArgs(t, "telemetry", "--strict")) != 1 {
+		t.Fatal("--strict must exit 1")
+	}
+}
