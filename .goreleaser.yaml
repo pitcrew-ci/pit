@@ -1,0 +1,56 @@
+# GoReleaser configuration for pit. Version 2 schema.
+version: 2
+project_name: pit
+
+builds:
+  - id: pit
+    main: ./cmd/pit
+    binary: pit
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - id: pit
+    ids: [pit]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "pit_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - artifacts: archive
+
+dockers_v2:
+  - id: pit
+    ids: [pit]
+    dockerfile: Dockerfile
+    images:
+      - ghcr.io/pitcrew-ci/pit
+    tags:
+      - "{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+
+release:
+  github:
+    owner: pitcrew-ci
+    name: pit
+
+changelog:
+  use: github

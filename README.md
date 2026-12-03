@@ -1,31 +1,138 @@
 # pit
 
-`pit` is the command-line tool for pitcrew-ci. It speeds up CI jobs and records telemetry as OpenTelemetry Protocol (OTLP) data.
+pit makes CI jobs faster and records what it did. It is one static binary.
+It writes all results as OpenTelemetry (OTLP) data.
 
-## Usage
+pit v0.1 is part of PitCrew. Docs: <https://pitcrew-ci.dev>.
 
-Run `pit version` to print the installed version.
+## Install
 
-## Results Folder
+Use one of these ways.
 
-`pit` writes OTLP records to `results.otlp.jsonl` inside the results folder. It selects the folder in this order:
+- Download a release archive from
+  <https://github.com/pitcrew-ci/pit/releases>. The names are
+  `pit_<version>_<linux|darwin|windows>_<amd64|arm64>.tar.gz` (`.zip` for
+  Windows). The file `checksums.txt` has the SHA-256 sums.
+- Run `go install github.com/pitcrew-ci/pit/cmd/pit@latest`.
+- Use the image `ghcr.io/pitcrew-ci/pit:<version>` (or `:latest`). It
+  supports `linux/amd64` and `linux/arm64`.
 
-1. `$PIT_DIR`
-2. `$RUNNER_TEMP/pitcrew`
-3. `$XDG_STATE_HOME/pitcrew`
-4. `~/.local/state/pitcrew`
+## Commands
 
-## Build
+### pit undercut
+
+Makes the job faster. It never asks for input. All root actions use `sudo -n`.
 
 ```sh
-CGO_ENABLED=0 go build -o build/pit ./cmd/pit
+pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --hygiene
+```
+
+- `--profile fast|durable`. `fast` is the default. `durable` changes nothing.
+- `--nosync skip|count|off`. Downloads libnosync and sets `LD_PRELOAD`,
+  `NOSYNC_MODE` and `NOSYNC_DIR`. In GitHub Actions, pit writes them to
+  `GITHUB_ENV`. Elsewhere, pit prints `export` lines for the shell.
+- `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
+- `--hygiene` stops and masks background units such as `apt-daily.timer`.
+- `--check-bin NAME` (repeat for more). Warns when the program is a static
+  binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
+- `--allow-fork` keeps `fast` for pull requests from forks.
+- `--strict` exits with 1 when an action is skipped or fails.
+
+### pit telemetry
+
+Runs the runner probe and records the runner facts. Then it checks the facts for known slow settings.
+
+```sh
+pit telemetry --net --budget 120
+```
+
+Options: `--disk-test`, `--net`, `--budget N`. The checks are
+`thp_always`, `apt_timers`, `docker_json_log`, `dns_ndots` and `cpu_quota`.
+
+### pit garage
+
+Prints CI-only settings for databases and services.
+
+```sh
+pit garage list
+pit garage preset postgres --version 17 --format docker-args
+```
+
+Formats: `docker-args`, `compose`, `env`. Presets: postgres, mysql,
+mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
+
+### pit summary
+
+Converts the nosync records to metrics (once). Then it writes a Markdown
+summary. In GitHub Actions the summary goes to `GITHUB_STEP_SUMMARY`.
+Elsewhere it goes to stdout.
+
+```sh
+pit summary
+```
+
+### pit export
+
+Writes the results as JSON, or sends them to an OTLP endpoint.
+
+```sh
+pit export --format json --out results.json
+pit export --format otlp-json
+pit export --endpoint http://localhost:4318
+```
+
+`--endpoint` without a URL reads `OTEL_EXPORTER_OTLP_ENDPOINT`. An export
+error exits with 1.
+
+### pit version
+
+Prints `pit <version>`.
+
+## Results file and OTLP settings
+
+pit appends results to `results.otlp.jsonl` in the results folder. The
+folder is, in this order: `$PIT_DIR`, `$RUNNER_TEMP/pitcrew`,
+`$XDG_STATE_HOME/pitcrew`, `~/.local/state/pitcrew`. Each line is one OTLP
+export request in JSON. Every resource has the schema URL
+`https://opentelemetry.io/schemas/1.45.0`, `service.name=pit` and the pit version.
+
+The export uses these variables:
+
+- `OTEL_EXPORTER_OTLP_ENDPOINT`
+- `OTEL_EXPORTER_OTLP_HEADERS`
+- `OTEL_EXPORTER_OTLP_PROTOCOL`: `http/protobuf` (default) or `http/json`.
+  gRPC is not in v0.1.
+
+The attributes that pit defines are in [docs/attributes.md](docs/attributes.md).
+
+Exit codes: 0 for success (also when an optional action was skipped), 1 for
+a failure with `--strict` or a failure of `export`, 2 for a usage error.
+
+## Safety
+
+- `fast` and `durable`. `fast` trades safety of data for speed. `durable`
+  changes nothing. Use `fast` only for work that you can run again.
+- Fork guard. For a pull request from a fork, `fast` becomes `durable`,
+  and pit writes a WARN log record. Use `--allow-fork` to change this.
+- CI only. Never use the settings of `pit garage` or `pit undercut` in production.
+- Downloads are pinned by tag and checked against `SHA256SUMS`. If a sum
+  does not match, pit deletes the file, never loads it, and writes an ERROR log record.
+- pit never writes `/etc/ld.so.preload`. It never records secrets, host
+  names or user names.
+
+## Development
+
+```sh
+go test ./...
+bash scripts/semconv.sh check      # needs Docker
+bash scripts/semconv.sh generate   # writes internal/semconv and docs/attributes.md
 ```
 
 ## Credits
 
-- `libnosync` builds on ideas from `libeatmydata` by Stewart Smith.
-- Telemetry schemas and wire formats use OpenTelemetry and OpenTelemetry Weaver.
+- [libeatmydata](https://github.com/stewartsmith/libeatmydata) by Stewart
+  Smith is the idea behind libnosync.
+- [OpenTelemetry](https://opentelemetry.io): OTLP, semantic conventions and Weaver.
+- Related repositories: `pitcrew-ci/libnosync` and `pitcrew-ci/runner-probe`.
 
-## License
-
-Apache-2.0. See `LICENSE`.
+License: Apache-2.0.
