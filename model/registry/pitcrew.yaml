@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+
+groups:
+  - id: registry.pitcrew.undercut
+    type: attribute_group
+    display_name: Pitcrew Undercut Attributes
+    brief: Attributes for pit undercut actions.
+    attributes:
+      - id: pitcrew.undercut.profile
+        type:
+          members:
+            - id: fast
+              value: fast
+              brief: Fast profile with disk flush bypass enabled.
+              stability: development
+            - id: durable
+              value: durable
+              brief: Durable profile without disk flush bypass.
+              stability: development
+        stability: development
+        brief: Profile selected for the undercut run.
+        examples: ["fast"]
+      - id: pitcrew.undercut.action
+        type:
+          members:
+            - id: nosync
+              value: nosync
+              brief: Configure libnosync preload.
+              stability: development
+            - id: tmpfs
+              value: tmpfs
+              brief: Mount a tmpfs scratch directory.
+              stability: development
+            - id: hygiene
+              value: hygiene
+              brief: Clean unused workspace artifacts.
+              stability: development
+            - id: static_check
+              value: static_check
+              brief: Check whether target binaries link statically.
+              stability: development
+            - id: fork_guard
+              value: fork_guard
+              brief: Downgrade profile on fork pull requests.
+              stability: development
+        stability: development
+        brief: Undercut action name.
+        examples: ["nosync"]
+      - id: pitcrew.undercut.result
+        type:
+          members:
+            - id: applied
+              value: applied
+              brief: Action succeeded and changed runner state.
+              stability: development
+            - id: skipped
+              value: skipped
+              brief: Action did not run due to environment or policy.
+              stability: development
+            - id: failed
+              value: failed
+              brief: Action failed with an error.
+              stability: development
+        stability: development
+        brief: Outcome of an undercut action.
+        examples: ["applied"]
+      - id: pitcrew.undercut.reason
+        type: string
+        stability: development
+        brief: Short reason explaining why an action was skipped or failed.
+        examples: ["no sudo"]
+
+  - id: registry.pitcrew.nosync
+    type: attribute_group
+    display_name: Pitcrew Nosync Attributes
+    brief: Attributes for libnosync telemetry.
+    attributes:
+      - id: pitcrew.nosync.mode
+        type: string
+        stability: development
+        brief: Operating mode of libnosync.
+        examples: ["bypass"]
+      - id: pitcrew.nosync.kind
+        type:
+          members:
+            - id: fsync
+              value: fsync
+              brief: fsync system call.
+              stability: development
+            - id: fdatasync
+              value: fdatasync
+              brief: fdatasync system call.
+              stability: development
+            - id: sync
+              value: sync
+              brief: sync system call.
+              stability: development
+            - id: syncfs
+              value: syncfs
+              brief: syncfs system call.
+              stability: development
+            - id: msync
+              value: msync
+              brief: msync system call.
+              stability: development
+            - id: sync_file_range
+              value: sync_file_range
+              brief: sync_file_range system call.
+              stability: development
+            - id: open_sync
+              value: open_sync
+              brief: open call with O_SYNC or O_DSYNC flags.
+              stability: development
+        stability: development
+        brief: Intercepted sync call kind.
+        examples: ["fsync"]
+
+  - id: registry.pitcrew.probe
+    type: attribute_group
+    display_name: Pitcrew Probe Attributes
+    brief: Attributes for probe snapshots.
+    attributes:
+      - id: pitcrew.probe.schema
+        type: string
+        stability: development
+        brief: Schema version reported by the pitcrew probe.
+        examples: ["v1"]
+
+  - id: registry.pitcrew.doctor
+    type: attribute_group
+    display_name: Pitcrew Doctor Attributes
+    brief: Attributes for garage doctor checks.
+    attributes:
+      - id: pitcrew.doctor.check
+        type: string
+        stability: development
+        brief: Name of the diagnostic check.
+        examples: ["sudo"]
+
+  - id: metric.pitcrew.nosync.calls
+    type: metric
+    metric_name: pitcrew.nosync.calls
+    stability: development
+    brief: Count of sync calls intercepted by libnosync.
+    instrument: counter
+    unit: "{call}"
+    attributes:
+      - ref: pitcrew.nosync.kind
+        requirement_level: required
+      - ref: pitcrew.nosync.mode
+        requirement_level: recommended
+
+  - id: metric.pitcrew.nosync.duration
+    type: metric
+    metric_name: pitcrew.nosync.duration
+    stability: development
+    brief: Duration of sync calls observed by libnosync.
+    instrument: histogram
+    unit: s
+    attributes:
+      - ref: pitcrew.nosync.kind
+        requirement_level: required
+      - ref: pitcrew.nosync.mode
+        requirement_level: recommended
+
+  - id: event.pitcrew.undercut.event
+    type: event
+    name: pitcrew.undercut.action
+    stability: development
+    brief: Records the outcome of a single undercut action.
+    attributes:
+      - ref: pitcrew.undercut.profile
+        requirement_level: required
+      - ref: pitcrew.undercut.action
+        requirement_level: required
+      - ref: pitcrew.undercut.result
+        requirement_level: required
+      - ref: pitcrew.undercut.reason
+        requirement_level: opt_in
+
+  - id: event.pitcrew.telemetry.snapshot
+    type: event
+    name: pitcrew.telemetry.snapshot
+    stability: development
+    brief: Records a runner telemetry snapshot from the probe.
+    attributes:
+      - ref: pitcrew.probe.schema
+        requirement_level: required
+
+  - id: event.pitcrew.doctor.finding
+    type: event
+    name: pitcrew.doctor.finding
+    stability: development
+    brief: Records a finding from a garage doctor check.
+    attributes:
+      - ref: pitcrew.doctor.check
+        requirement_level: required
