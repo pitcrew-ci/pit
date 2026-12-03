@@ -53,6 +53,14 @@ const (
 	PitcrewSectorsSampleInterval = "pitcrew.sectors.sample_interval"
 	// Name of the step that pit sectors ran.
 	PitcrewSectorsStep = "pitcrew.sectors.step"
+	// Job ID in the workflow file.
+	PitcrewStewardsJob = "pitcrew.stewards.job"
+	// Level of the finding. The levels are the SARIF levels.
+	PitcrewStewardsLevel = "pitcrew.stewards.level"
+	// Stable identifier of the lint rule.
+	PitcrewStewardsRuleId = "pitcrew.stewards.rule.id"
+	// Short name of the lint rule.
+	PitcrewStewardsRuleName = "pitcrew.stewards.rule.name"
 	// Undercut action name.
 	PitcrewUndercutAction = "pitcrew.undercut.action"
 	// Profile selected for the undercut run.
@@ -95,6 +103,8 @@ const (
 	PitcrewNosyncVerdict = "pitcrew.nosync.verdict"
 	// Records that the command of a step did not start. The body holds a short reason.
 	PitcrewSectorsError = "pitcrew.sectors.error"
+	// Records one finding of pit stewards lint. The body holds the message.
+	PitcrewStewardsFinding = "pitcrew.stewards.finding"
 	// Records that the telemetry command failed. The body holds a short reason.
 	PitcrewTelemetryError = "pitcrew.telemetry.error"
 	// Records a runner telemetry snapshot from the probe.
