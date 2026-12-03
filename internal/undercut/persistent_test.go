@@ -129,7 +129,7 @@ func TestPersistentAllowedWithFlag(t *testing.T) {
 	}
 	wantCalls := []string{
 		"sudo -n true",
-		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=0755 pit-undercut " + xd,
+		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=1777 pit-undercut " + xd,
 	}
 	for _, u := range HygieneUnits {
 		wantCalls = append(wantCalls, "systemctl is-active --quiet "+u)
@@ -495,7 +495,7 @@ func TestTmpfsThroughASymlinkUsesTheResolvedPath(t *testing.T) {
 	}
 	want := []string{
 		"sudo -n true",
-		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=0755 pit-undercut " + resolved,
+		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=1777 pit-undercut " + resolved,
 	}
 	if !reflect.DeepEqual(x.calls, want) {
 		t.Errorf("calls = %v", x.calls)
@@ -530,7 +530,7 @@ func TestTmpfsMakesTheMissingMountPointAsTheUser(t *testing.T) {
 	}
 	want := []string{
 		"sudo -n true",
-		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=0755 pit-undercut " + dir,
+		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=1777 pit-undercut " + dir,
 	}
 	if !reflect.DeepEqual(x.calls, want) {
 		t.Errorf("calls = %v", x.calls)

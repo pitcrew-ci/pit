@@ -83,7 +83,7 @@ Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tm
 - A directory to remove must be a folder of the calling user that pit recorded as made by pit. It must have no mount and no file.
 - pit drops an entry that fails these checks. A failed command stays in the manifest for the next run.
 
-pit makes a missing `--tmpfs` directory as the calling user, not with `sudo`. It mounts the tmpfs with the owner of the calling user and mode 0755. Revert removes the directory only when pit made it and the directory is empty. It never removes a directory that existed before. On a runner that ends with the job (for example an ARC pod), use `--ephemeral` or `PIT_RUNNER_EPHEMERAL=1` in place of `--allow-persistent`.
+pit makes a missing `--tmpfs` directory as the calling user, not with `sudo`. It mounts the tmpfs with the calling user as owner and mode 1777 (as before), so a service that runs as another user can still write. Revert removes the directory only when pit made it and the directory is empty. It never removes a directory that existed before. On a runner that ends with the job (for example an ARC pod), use `--ephemeral` or `PIT_RUNNER_EPHEMERAL=1` in place of `--allow-persistent`.
 
 ### pit telemetry
 

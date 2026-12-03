@@ -75,6 +75,7 @@ jobs:
           # The runner user owns the tmpfs and can write into it.
           for d in "$dir" "$pre"; do
             test "$(stat -c %u "$d")" = "$(id -u)"
+            test "$(stat -c %a "$d")" = 1777
             echo ok > "$d/probe"
             test "$(cat "$d/probe")" = ok
           done

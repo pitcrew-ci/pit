@@ -54,7 +54,8 @@ func applyTmpfs(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Resul
 	// The mount options uid and gid make the calling user the owner of the
 	// tmpfs root in the same call as the mount. A chown after the mount needs
 	// a second sudo call and leaves a short time with a root-owned root.
-	opts := fmt.Sprintf("size=%dm,uid=%d,gid=%d,mode=0755", t.SizeMB, os.Getuid(), os.Getgid())
+	// Mode 1777 stays: a service that runs as another user must still write.
+	opts := fmt.Sprintf("size=%dm,uid=%d,gid=%d,mode=1777", t.SizeMB, os.Getuid(), os.Getgid())
 	if err := x.Run(ctx, "sudo", "-n", "mount", "-t", "tmpfs", "-o", opts, tmpfsSource, t.Dir); err != nil {
 		_ = removeChange(manifest, Change{changeUmount, t.Dir}) // nothing changed
 		undo()

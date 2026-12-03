@@ -276,7 +276,7 @@ func TestTmpfsAndHygieneCommands(t *testing.T) {
 	all := strings.Join(x.calls, "\n")
 	for _, want := range []string{
 		"sudo -n true",
-		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=0755 pit-undercut " + xd,
+		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=1777 pit-undercut " + xd,
 		"sudo -n systemctl stop -- man-db.timer",
 		"sudo -n systemctl mask --runtime -- man-db.timer",
 	} {
