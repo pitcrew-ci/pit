@@ -1,0 +1,9 @@
+on: push
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: some/action@v1
+  b:
+    uses: some/repo/.github/workflows/x.yml@main

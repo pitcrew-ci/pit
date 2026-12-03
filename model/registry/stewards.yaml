@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+
+groups:
+  - id: registry.pitcrew.stewards
+    type: attribute_group
+    display_name: Pitcrew Stewards Attributes
+    brief: Attributes for pit stewards lint findings.
+    attributes:
+      - id: pitcrew.stewards.rule.id
+        type: string
+        stability: development
+        brief: Stable identifier of the lint rule.
+        examples: ["PIT005"]
+      - id: pitcrew.stewards.rule.name
+        type: string
+        stability: development
+        brief: Short name of the lint rule.
+        examples: ["unpinned-action"]
+      - id: pitcrew.stewards.level
+        type:
+          members:
+            - id: error
+              value: error
+              brief: A risk that the lint rule treats as an error.
+              stability: development
+            - id: warning
+              value: warning
+              brief: A risk that the lint rule treats as a warning.
+              stability: development
+            - id: note
+              value: note
+              brief: A hint about speed or hygiene.
+              stability: development
+        stability: development
+        brief: Level of the finding. The levels are the SARIF levels.
+        examples: ["warning"]
+      - id: pitcrew.stewards.job
+        type: string
+        stability: development
+        brief: Job ID in the workflow file.
+        examples: ["build"]
+
+  - id: event.pitcrew.stewards.finding
+    type: event
+    name: pitcrew.stewards.finding
+    stability: development
+    brief: Records one finding of pit stewards lint. The body holds the message.
+    attributes:
+      - ref: pitcrew.stewards.rule.id
+        requirement_level: required
+      - ref: pitcrew.stewards.rule.name
+        requirement_level: required
+      - ref: pitcrew.stewards.level
+        requirement_level: required
+      - ref: pitcrew.stewards.job
+        requirement_level: opt_in

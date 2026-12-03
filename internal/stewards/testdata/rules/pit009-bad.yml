@@ -1,0 +1,9 @@
+concurrency: x
+on:
+  pull_request:
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo a

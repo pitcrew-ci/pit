@@ -1,0 +1,11 @@
+on: push
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    container:
+      image: alpine:3
+      options: --user 0
+    steps:
+      - run: echo "--privileged is risky"
+      - run: docker run alpine true

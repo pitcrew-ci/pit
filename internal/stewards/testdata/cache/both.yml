@@ -1,0 +1,13 @@
+on:
+  pull_request_target:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache
+          key: build-${{ runner.os }}-${{ hashFiles('go.sum') }}

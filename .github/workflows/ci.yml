@@ -3,13 +3,19 @@ name: ci
 on:
   push:
     branches: [main]
+  # pit-ignore: PIT009
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   test:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +32,8 @@ jobs:
         run: go test ./...
       - name: Vet
         run: go vet ./...
+      - name: Lint the workflow files
+        run: go run ./cmd/pit stewards lint . --public true --fail-on warning --no-record
       - name: Check the attribute registry
         run: bash scripts/semconv.sh check
       - name: Generate and compare
@@ -41,6 +49,7 @@ jobs:
     # A real-runner check of undercut and revert: hygiene masks, a tmpfs, then
     # revert. It checks the unit state and the mount table after each step.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -76,6 +85,7 @@ jobs:
           echo "second revert ok"
 
   build:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

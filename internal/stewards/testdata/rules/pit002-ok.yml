@@ -1,0 +1,11 @@
+on: push
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    container:
+      image: alpine:3
+      volumes:
+        - /data:/data
+    steps:
+      - run: echo /var/run/docker.sock

@@ -30,6 +30,10 @@
 | `pitcrew.sectors.sample_count` | int | development | Number of samples that pit sectors kept for the step. |
 | `pitcrew.sectors.sample_interval` | double | development | Last sample period in seconds. |
 | `pitcrew.sectors.step` | string | development | Name of the step that pit sectors ran. |
+| `pitcrew.stewards.job` | string | development | Job ID in the workflow file. |
+| `pitcrew.stewards.level` | enum (`error`, `warning`, `note`) | development | Level of the finding. The levels are the SARIF levels. |
+| `pitcrew.stewards.rule.id` | string | development | Stable identifier of the lint rule. |
+| `pitcrew.stewards.rule.name` | string | development | Short name of the lint rule. |
 | `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
@@ -58,6 +62,7 @@
 | `pitcrew.laps.verdict` | development | Records a regression or an improvement that pit laps found for one step. |
 | `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
 | `pitcrew.sectors.error` | development | Records that the command of a step did not start. The body holds a short reason. |
+| `pitcrew.stewards.finding` | development | Records one finding of pit stewards lint. The body holds the message. |
 | `pitcrew.telemetry.error` | development | Records that the telemetry command failed. The body holds a short reason. |
 | `pitcrew.telemetry.snapshot` | development | Records a runner telemetry snapshot from the probe. |
 | `pitcrew.undercut.action` | development | Records the outcome of a single undercut action. |

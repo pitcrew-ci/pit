@@ -1,0 +1,14 @@
+concurrency: x
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [a, b]
+        v: [1, 2]
+    steps:
+      - run: echo a

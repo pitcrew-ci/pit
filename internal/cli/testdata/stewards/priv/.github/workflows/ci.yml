@@ -1,0 +1,12 @@
+on:
+  push:
+    branches: [main]
+jobs:
+  a:
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 5
+    container:
+      image: alpine:3
+      options: --privileged
+    steps:
+      - run: echo hi

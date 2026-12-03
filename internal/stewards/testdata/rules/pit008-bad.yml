@@ -1,0 +1,11 @@
+concurrency: x
+on:
+  push:
+  pull_request:
+    paths-ignore: ['**.md']
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo a
