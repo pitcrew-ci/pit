@@ -5,10 +5,10 @@ package fetch
 
 // pinnedSums maps "repo/tag/file" to the SHA-256 of the released file.
 var pinnedSums = map[string]string{
-	"libnosync/v0.1.0/libnosync-glibc-aarch64.so": "ecd6d185ac3903b19d88aced1745dae5b81e8a88f862c482949e459d503f14f3",
-	"libnosync/v0.1.0/libnosync-glibc-x86_64.so":  "bd61ce6079ab67f3ee61679751ba16341f5e058b9ca22a0e14e72e70d06fda44",
-	"libnosync/v0.1.0/libnosync-musl-aarch64.so":  "9a1ec29ab57307f05e3cda93493539f33a152a8f9b45f35a299274788b253272",
-	"libnosync/v0.1.0/libnosync-musl-x86_64.so":   "42cd16469a6fb52a631ae96812423501722b94e53e800b172ca2bf13ce207cc9",
+	"libnosync/v0.1.1/libnosync-glibc-aarch64.so": "058da179f9481b2a12505a613b7c60dfd101251ff1cf4d8af92b986a823ec0a6",
+	"libnosync/v0.1.1/libnosync-glibc-x86_64.so":  "2814d035ebff66f0991f9f07a5f7707ae8ce5689e198185f2430d5a2ceb8b2cc",
+	"libnosync/v0.1.1/libnosync-musl-aarch64.so":  "9580c24497b508f26084bc9fbe9e7abf15aeab2d1bf2bfa017cb103ce2085f60",
+	"libnosync/v0.1.1/libnosync-musl-x86_64.so":   "820ecc91c82d85dc9d7d9f5a478cf60d59bebebb69ea9cba58c5d98e51c7d72f",
 	"runner-probe/v0.1.1/compare.py":              "ad0295aebc6e0f707df7c58b4174797c9268f8bd1f8a753af6fc9e9d71ee63bf",
 	"runner-probe/v0.1.1/probe.sh":                "69227bdeb7ef2b467f9ce76b3fae49fb4cc76f563247d648a696f990db1d38fa",
 }
