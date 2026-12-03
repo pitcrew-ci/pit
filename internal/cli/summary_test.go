@@ -292,3 +292,52 @@ func TestSummaryNoVerdictInSkipMode(t *testing.T) {
 		t.Fatalf("verdict in skip mode:\n%s", out.String())
 	}
 }
+
+func TestGarageUsageExitCodes(t *testing.T) {
+	for _, args := range [][]string{
+		{"garage", "apply"},
+		{"garage", "apply", "nope"},
+		{"garage", "apply", "mongodb"},
+		{"garage", "preset", "postgres", "--format", "nope"},
+		{"garage", "preset", "postgres", "--format", "services", "--tmpfs-size", "1x"},
+	} {
+		if code := ExitCode(execArgs(t, args...)); code != 2 {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+	}
+	if err := execArgs(t, "garage", "preset", "postgres", "--format", "services"); err != nil {
+		t.Fatalf("services format: %v", err)
+	}
+}
+
+func TestGarageApplyContainerFlagExit2(t *testing.T) {
+	for _, c := range []string{"-x", "--privileged", ""} {
+		if code := ExitCode(execArgs(t, "garage", "apply", "postgres", "--container", c)); code != 2 {
+			t.Fatalf("%q: exit %d", c, code)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if code := ExitCode(execArgs(t, "garage", "apply", "postgres")); code != 1 {
+		t.Fatalf("no docker: exit %d", code)
+	}
+	if code := ExitCode(execArgs(t, "garage", "apply", "postgres", "--container", "c1")); code != 1 {
+		t.Fatalf("no docker, container: exit %d", code)
+	}
+	if code := ExitCode(execArgs(t, "garage", "preset", "postgres", "--version", "17 --privileged")); code != 2 {
+		t.Fatalf("bad version: exit %d", code)
+	}
+}
+
+func TestGaragePresetWarnsOnIgnoredFlags(t *testing.T) {
+	root := NewRoot("test")
+	var errb bytes.Buffer
+	root.SetArgs([]string{"garage", "preset", "postgres", "--tmpfs-size", "2g"})
+	root.SetOut(io.Discard)
+	root.SetErr(&errb)
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errb.String(), "--tmpfs-size has no effect in the docker-args format") {
+		t.Fatal(errb.String())
+	}
+}

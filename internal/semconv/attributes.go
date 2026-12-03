@@ -7,6 +7,14 @@ package semconv
 const (
 	// Name of the diagnostic check.
 	PitcrewDoctorCheck = "pitcrew.doctor.check"
+	// Short reason explaining why a setting was skipped or failed.
+	PitcrewGarageReason = "pitcrew.garage.reason"
+	// Outcome of a garage apply action.
+	PitcrewGarageResult = "pitcrew.garage.result"
+	// Preset name of the service that garage changed.
+	PitcrewGarageService = "pitcrew.garage.service"
+	// Server setting that garage applied or skipped. The value restart means a container restart.
+	PitcrewGarageSetting = "pitcrew.garage.setting"
 	// Count of baseline runs that have a value for the step.
 	PitcrewLapsBaselineCount = "pitcrew.laps.baseline.count"
 	// Median duration of the step in the baseline runs, in seconds.
@@ -99,6 +107,8 @@ const (
 const (
 	// Records a finding from a telemetry doctor check.
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
+	// Records the outcome of a single garage apply action.
+	PitcrewGarageApply = "pitcrew.garage.apply"
 	// Records a regression or an improvement that pit laps found for one step.
 	PitcrewLapsVerdictEvent = "pitcrew.laps.verdict"
 	// Records what skip mode saves at most, from the calls that count mode measured.

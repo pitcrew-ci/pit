@@ -6,6 +6,7 @@ package garage
 import (
 	_ "embed"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -55,6 +56,8 @@ func Names() []string {
 	return out
 }
 
+var versionRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+
 // Get returns a preset. A non-empty version is added to the image as a tag.
 func Get(name, version string) (Preset, error) {
 	m, err := load()
@@ -66,6 +69,9 @@ func Get(name, version string) (Preset, error) {
 		return Preset{}, fmt.Errorf("unknown preset %q (known: %s)", name, strings.Join(Names(), ", "))
 	}
 	if version != "" {
+		if !versionRe.MatchString(version) {
+			return Preset{}, fmt.Errorf("invalid version %q (use the characters A-Z a-z 0-9 . _ - and at most 128 of them)", version)
+		}
 		p.Image += ":" + version
 	}
 	return p, nil
@@ -87,12 +93,12 @@ func sortedKeys(m map[string]string) []string {
 	return k
 }
 
-// Format renders a preset as docker-args, compose or env.
+// Format renders a preset as docker-args, compose, env or services.
 func Format(p Preset, format string) (string, error) {
 	switch format {
 	case "docker-args":
 		var parts []string
-		for _, t := range p.Tmpfs {
+		for _, t := range TmpfsDirs(p) {
 			parts = append(parts, "--tmpfs", quote(t))
 		}
 		for _, k := range sortedKeys(p.Env) {
@@ -117,8 +123,8 @@ func Format(p Preset, format string) (string, error) {
 		if len(p.Env) > 0 {
 			svc["environment"] = p.Env
 		}
-		if len(p.Tmpfs) > 0 {
-			svc["tmpfs"] = p.Tmpfs
+		if d := TmpfsDirs(p); len(d) > 0 {
+			svc["tmpfs"] = d
 		}
 		data, err := yaml.Marshal(map[string]any{"services": map[string]any{p.Name: svc}})
 		if err != nil {
@@ -130,6 +136,8 @@ func Format(p Preset, format string) (string, error) {
 		}
 		sb.Write(data)
 		return sb.String(), nil
+	case "services":
+		return Services(p, ServicesOptions{})
 	}
-	return "", fmt.Errorf("unknown format %q (use docker-args, compose or env)", format)
+	return "", fmt.Errorf("unknown format %q (use docker-args, compose, env or services)", format)
 }

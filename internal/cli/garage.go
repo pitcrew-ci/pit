@@ -3,14 +3,18 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
+	"time"
 
+	"github.com/pitcrew-ci/pit/internal/ci"
 	"github.com/pitcrew-ci/pit/internal/garage"
 	"github.com/spf13/cobra"
 )
 
-func newGarageCmd() *cobra.Command {
+func newGarageCmd(version string) *cobra.Command {
 	g := &cobra.Command{Use: "garage", Short: "CI-only settings for databases and services."}
 	g.AddCommand(&cobra.Command{
 		Use:   "list",
@@ -21,17 +25,34 @@ func newGarageCmd() *cobra.Command {
 			return err
 		},
 	})
-	var version, format string
+	var tag, format, tmpfsSize string
+	var noTmpfs, noPorts, noCommand bool
+	var hostPort int
+	var dbUser string
 	p := &cobra.Command{
 		Use:   "preset NAME",
 		Short: "Print a preset.",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			pr, err := garage.Get(args[0], version)
+			pr, err := garage.Get(args[0], tag)
 			if err != nil {
 				return usageErr(err)
 			}
-			out, err := garage.Format(pr, format)
+			if format != "services" {
+				for _, f := range []string{"tmpfs-size", "no-tmpfs", "host-port", "no-ports", "db-user", "no-command"} {
+					if cmd.Flags().Changed(f) {
+						fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: --%s has no effect in the %s format\n", f, format)
+					}
+				}
+			} else if cmd.Flags().Changed("db-user") && pr.Name != "postgres" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "pit garage: --db-user has no effect for "+pr.Name)
+			}
+			var out string
+			if format == "services" {
+				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs, HostPort: hostPort, NoPorts: noPorts, DBUser: dbUser, NoCommand: noCommand})
+			} else {
+				out, err = garage.Format(pr, format)
+			}
 			if err != nil {
 				return usageErr(err)
 			}
@@ -42,8 +63,75 @@ func newGarageCmd() *cobra.Command {
 			return nil
 		},
 	}
-	p.Flags().StringVar(&version, "version", "", "image tag")
-	p.Flags().StringVar(&format, "format", "docker-args", "docker-args, compose or env")
+	p.Flags().StringVar(&tag, "version", "", "image tag")
+	p.Flags().StringVar(&format, "format", "docker-args", "docker-args, compose, env or services")
+	p.Flags().StringVar(&tmpfsSize, "tmpfs-size", garage.DefaultTmpfsSize, "tmpfs size in the services format, for example 1g")
+	p.Flags().BoolVar(&noTmpfs, "no-tmpfs", false, "services format: do not add a tmpfs")
+	p.Flags().IntVar(&hostPort, "host-port", 0, "services format: host port (default: the port of the container)")
+	p.Flags().BoolVar(&noPorts, "no-ports", false, "services format: leave out ports (for a job that runs in a container)")
+	p.Flags().StringVar(&dbUser, "db-user", "postgres", "services format, postgres: user for the health check")
+	p.Flags().BoolVar(&noCommand, "no-command", false, "services format: leave out the command key (GitHub Enterprise Server); use pit garage apply")
 	g.AddCommand(p)
+	g.AddCommand(newGarageApplyCmd(version))
 	return g
+}
+
+func newGarageApplyCmd(version string) *cobra.Command {
+	var o garage.ApplyOptions
+	var strict bool
+	cmd := &cobra.Command{
+		Use:   "apply SERVICE",
+		Short: "Apply the preset settings to a running container.",
+		Long: "Apply the settings that a services: entry cannot hold to a running container.\n" +
+			"Supported: postgres (ALTER SYSTEM), mysql and mariadb (SET GLOBAL), redis and valkey (CONFIG SET).\n" +
+			"The exit code is 0 on success, 1 when a setting fails, and 2 for a usage error.",
+		Args: exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pr, err := garage.Get(args[0], "")
+			if err != nil {
+				return usageErr(err)
+			}
+			if !garage.SupportsApply(pr.Name) {
+				return usageErr(fmt.Errorf("pit garage apply does not support %s", pr.Name))
+			}
+			if cmd.Flags().Changed("container") {
+				if err := garage.ValidContainer(o.Container); err != nil {
+					return usageErr(err)
+				}
+			}
+			res, err := garage.Apply(cmd.Context(), garage.OSRunner{}, pr, o)
+			for _, r := range res {
+				fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: %s %s: %s\n", r.Setting, r.Result, r.Reason)
+			}
+			if len(res) > 0 {
+				if rerr := garage.Record(ci.Detect(os.Getenv), pr.Name, version, res); rerr != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "pit garage: results file: "+rerr.Error())
+				}
+			}
+			if err != nil {
+				if errors.Is(err, garage.ErrNoDocker) {
+					return err // exit 1: the host has no docker
+				}
+				if errors.Is(err, garage.ErrContainer) {
+					return usageErr(err)
+				}
+				return err
+			}
+			if strict {
+				for _, r := range res {
+					if r.Result == garage.Skipped {
+						return fmt.Errorf("%s skipped: %s", r.Setting, r.Reason)
+					}
+				}
+			}
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.Container, "container", "", "container name or ID (default: find by label pit.garage or by image)")
+	f.BoolVar(&o.Restart, "restart", false, "restart the container when a setting needs it (postgres)")
+	f.StringVar(&o.DBUser, "db-user", "postgres", "postgres user")
+	f.DurationVar(&o.Wait, "wait", 60*time.Second, "wait for the server after a restart")
+	f.BoolVar(&strict, "strict", false, "exit 1 when a setting is skipped")
+	return cmd
 }
