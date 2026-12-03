@@ -3,9 +3,11 @@
 package pgtemplate
 
 import (
+	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -80,6 +82,8 @@ func URLFor(dsn, database string) (string, error) {
 	return u.String(), nil
 }
 
+var ipv4RE = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
+
 // redacted is an error whose text has no connection secrets.
 type redacted struct {
 	msg  string
@@ -96,7 +100,7 @@ func Redact(dsn string, err error) error {
 		return nil
 	}
 	msg := err.Error()
-	var secrets []string
+	var secrets, users []string
 	add := func(s string) {
 		if s != "" {
 			secrets = append(secrets, s)
@@ -106,9 +110,7 @@ func Redact(dsn string, err error) error {
 	ci, perr := parseConn(dsn)
 	if perr == nil {
 		add(ci.Password)
-		if len(ci.User) > 1 {
-			add(ci.User)
-		}
+		users = append(users, ci.User)
 		if len(ci.Host) > 1 {
 			add(ci.Host)
 		}
@@ -117,9 +119,7 @@ func Redact(dsn string, err error) error {
 		if p, ok := u.User.Password(); ok {
 			add(p)
 		}
-		if len(u.User.Username()) > 1 {
-			add(u.User.Username())
-		}
+		users = append(users, u.User.Username())
 		if len(u.Hostname()) > 1 {
 			add(u.Hostname())
 		}
@@ -139,5 +139,17 @@ func Redact(dsn string, err error) error {
 			msg = strings.ReplaceAll(msg, e, "***")
 		}
 	}
+	// A user name is short and common ("postgres"). Replace it only in the
+	// forms where it is a user name, so "postgresql" stays readable.
+	for _, u := range users {
+		if u == "" {
+			continue
+		}
+		for _, f := range []string{"user=%s", `user "%s"`, `role "%s"`, "//%s@", "//%s:"} {
+			msg = strings.ReplaceAll(msg, fmt.Sprintf(f, u), fmt.Sprintf(f, "***"))
+		}
+	}
+	// pgx adds the IP address that a host name resolves to.
+	msg = ipv4RE.ReplaceAllString(msg, "***")
 	return &redacted{msg: msg, orig: err}
 }

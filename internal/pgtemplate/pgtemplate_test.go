@@ -88,3 +88,17 @@ func TestCreateSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestRedact(t *testing.T) {
+	dsn := "postgres://postgres:S3CRET@db.example.com:5432/app"
+	err := errors.New("failed to connect to `user=postgres database=app`: 10.1.2.3:5432 (db.example.com): password for user \"postgres\" S3CRET; postgresql is down")
+	got := Redact(dsn, err).Error()
+	for _, bad := range []string{"S3CRET", "10.1.2.3", "db.example.com", "user=postgres", `user "postgres"`} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q in %q", bad, got)
+		}
+	}
+	if !strings.Contains(got, "postgresql is down") {
+		t.Errorf("readable text lost: %q", got)
+	}
+}

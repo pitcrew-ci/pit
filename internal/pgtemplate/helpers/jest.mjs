@@ -1,18 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // For CI only. Printed by: pit garage pg-template helper jest
 //
-// Use it as a Jest setupFilesAfterEnv file. It needs the "pg" package.
-// Each test file gets a clone of the template database in PIT_PG_TEMPLATE.
-// DATABASE_URL in the environment of the test file points to the clone.
-// The admin URL stays in PIT_PG_ADMIN_URL. The clone is dropped after the file.
+// Use it as a Jest setupFilesAfterEnv file. It needs the "pg" package and
+// Jest in ESM mode. It reads PIT_PG_TEMPLATE and DATABASE_URL (the admin URL).
+//
+// What it does for each test file:
+// - It sets process.env.DATABASE_URL to the URL of a clone, at the top level of
+//   this file. Jest runs this file before the test file, so code that reads
+//   DATABASE_URL when it is imported gets the URL of the clone.
+// - It makes the clone in beforeAll and drops it in afterAll.
+// - The admin URL stays in PIT_PG_ADMIN_URL.
+//
+// What it does not do:
+// - The clone does not exist yet when the test file is imported. Code must not
+//   connect at import time. A lazy pool is correct.
+// - If a test process is killed, the clone stays. The command
+//   pit garage pg-template drop removes it (it has the marker pit-clone:).
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import pg from 'pg';
 
+const NAME_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 const template = process.env.PIT_PG_TEMPLATE;
 const admin = process.env.PIT_PG_ADMIN_URL || process.env.DATABASE_URL;
 if (!template || !admin) {
   throw new Error('PIT_PG_TEMPLATE and DATABASE_URL must be set');
+}
+if (!NAME_RE.test(template)) {
+  throw new Error('PIT_PG_TEMPLATE is not a valid database name');
 }
 
 // Same rule as pit garage pg-template clone --key: <template>_<12 hex of SHA-256(key)>.
@@ -35,15 +50,23 @@ const testPath = expect.getState().testPath || '';
 const key = path.relative(process.cwd(), testPath).split(path.sep).join('/');
 const name = cloneName(template, key);
 
+const url = new URL(admin);
+url.pathname = '/' + name;
+process.env.PIT_PG_ADMIN_URL = admin;
+process.env.DATABASE_URL = url.toString();
+
 beforeAll(async () => {
   await withAdmin(async (c) => {
-    await c.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    const r = await c.query(`SELECT shobj_description(oid, 'pg_database') AS c FROM pg_database WHERE datname = $1`, [name]);
+    if (r.rowCount > 0) {
+      if (!String(r.rows[0].c || '').startsWith('pit-clone:')) {
+        throw new Error(`database ${name} exists and is not a pit clone`);
+      }
+      await c.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+    }
     await c.query(`CREATE DATABASE "${name}" TEMPLATE "${template}"`);
+    await c.query(`COMMENT ON DATABASE "${name}" IS 'pit-clone:${template}'`);
   });
-  const url = new URL(admin);
-  url.pathname = '/' + name;
-  process.env.PIT_PG_ADMIN_URL = admin;
-  process.env.DATABASE_URL = url.toString();
 });
 
 afterAll(async () => {

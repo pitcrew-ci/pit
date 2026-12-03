@@ -7,6 +7,8 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -29,6 +31,7 @@ func TestCreateMigrate(t *testing.T) {
 	}
 	want := []string{
 		`CREATE DATABASE "tpl"`,
+		`COMMENT ON DATABASE "tpl" IS 'pit-building:'`,
 		`ALTER DATABASE "tpl" IS_TEMPLATE true ALLOW_CONNECTIONS false`,
 		`COMMENT ON DATABASE "tpl" IS 'pit-template:ab12'`,
 	}
@@ -60,7 +63,7 @@ func TestCreateMigrateFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("want error")
 	}
-	if last := f.execs[len(f.execs)-1]; last != `DROP DATABASE "tpl"` {
+	if last := f.execs[len(f.execs)-1]; last != `DROP DATABASE "tpl" WITH (FORCE)` {
 		t.Errorf("last SQL %q", last)
 	}
 	if _, ok := f.comments["tpl"]; ok {
@@ -91,7 +94,7 @@ func TestCreateReplacesOld(t *testing.T) {
 	if _, err := o.Create(bg, opt("auto", "no"), CreateInput{Migrate: "x", Fingerprint: "ee01"}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{`ALTER DATABASE "tpl" IS_TEMPLATE false`, `DROP DATABASE "tpl"`, `CREATE DATABASE "tpl"`}
+	want := []string{`ALTER DATABASE "tpl" IS_TEMPLATE false`, `DROP DATABASE "tpl" WITH (FORCE)`, `CREATE DATABASE "tpl"`}
 	if !reflect.DeepEqual(f.execs[:3], want) {
 		t.Errorf("got %q", f.execs)
 	}
@@ -244,7 +247,7 @@ func TestCloneIfExists(t *testing.T) {
 		t.Errorf("reuse: %v %q %+v", err, f.execs, out)
 	}
 	f, o = mk()
-	if _, err = o.Clone(bg, opt("auto", "no"), CloneInput{Names: []string{"c1"}, IfExists: "replace"}); err != nil || f.execs[0] != `DROP DATABASE "c1"` || count(f.execs, "CREATE DATABASE") != 1 {
+	if _, err = o.Clone(bg, opt("auto", "no"), CloneInput{Names: []string{"c1"}, IfExists: "replace"}); err != nil || f.execs[0] != `DROP DATABASE "c1" WITH (FORCE)` || count(f.execs, "CREATE DATABASE") != 1 {
 		t.Errorf("replace: %v %q", err, f.execs)
 	}
 	f, o = mk()
@@ -308,5 +311,133 @@ func TestAutoFollowsFsync(t *testing.T) {
 	}
 	if !contains(f.execs, `CREATE DATABASE "c1" TEMPLATE "tpl" STRATEGY = FILE_COPY`) {
 		t.Errorf("%q", f.execs)
+	}
+}
+
+func TestCreateRecoversHalfMade(t *testing.T) {
+	f := newFake("170002")
+	o, _ := f.ops()
+	o.RunCmd = func(context.Context, string, []string) error { return errors.New("boom") }
+	f.failNext("DROP DATABASE", errors.New("drop failed"))
+	_, err := o.Create(bg, opt("auto", "no"), CreateInput{Migrate: "x", Fingerprint: "ab"})
+	if err == nil || !strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "cleanup failed") {
+		t.Fatalf("both errors must show: %v", err)
+	}
+	if f.comments["tpl"] != "pit-building:" {
+		t.Fatalf("the half-made template needs the building marker: %q", f.comments["tpl"])
+	}
+	// The same fingerprint must not skip a half-made template.
+	o.RunCmd = func(context.Context, string, []string) error { return nil }
+	out, err := o.Create(bg, opt("auto", "no"), CreateInput{Migrate: "x", Fingerprint: "ab"})
+	if err != nil || out.Skipped {
+		t.Fatalf("%v %+v", err, out)
+	}
+	if f.comments["tpl"] != "pit-template:ab" {
+		t.Errorf("comment %q", f.comments["tpl"])
+	}
+}
+
+func TestCreateCleanupUsesLiveContext(t *testing.T) {
+	f := newFake("170002")
+	o, _ := f.ops()
+	ctx, cancel := context.WithCancel(bg)
+	o.RunCmd = func(context.Context, string, []string) error { cancel(); return errors.New("cancelled") }
+	if _, err := o.Create(ctx, opt("auto", "no"), CreateInput{Migrate: "x"}); err == nil {
+		t.Fatal("want error")
+	}
+	if _, ok := f.comments["tpl"]; ok {
+		t.Error("the cleanup must run after a cancel")
+	}
+}
+
+func TestCreateReplaceDropsOldClones(t *testing.T) {
+	f := newFake("170002")
+	f.comments["tpl"] = "pit-template:old"
+	f.comments["tpl_1"] = "pit-clone:tpl"
+	o, _ := f.ops()
+	if _, err := o.Create(bg, opt("auto", "no"), CreateInput{Migrate: "x", Fingerprint: "ee01"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.comments["tpl_1"]; ok {
+		t.Error("old clone stays")
+	}
+}
+
+func TestCloneReuseNeedsMarker(t *testing.T) {
+	f := newFake("170002")
+	f.comments["c1"] = "pit-clone:other"
+	o, _ := f.ops()
+	if _, err := o.Clone(bg, opt("auto", "no"), CloneInput{Names: []string{"c1"}, IfExists: "reuse"}); err == nil {
+		t.Error("a clone of another template must not be reused")
+	}
+}
+
+func TestLockComesFirst(t *testing.T) {
+	for _, op := range []string{"create", "clone", "drop"} {
+		f := newFake("170002")
+		o, _ := f.ops()
+		switch op {
+		case "create":
+			o.Create(bg, opt("auto", "no"), CreateInput{Migrate: "x"})
+		case "clone":
+			o.Clone(bg, opt("auto", "no"), CloneInput{Names: []string{"c1"}})
+		default:
+			o.Drop(bg, opt("auto", "no"), false)
+		}
+		if len(f.queries) == 0 || !strings.HasPrefix(f.queries[0], "SELECT 1 FROM (SELECT pg_advisory_lock") {
+			t.Errorf("%s: first query %q", op, f.queries)
+		}
+	}
+}
+
+// Two creates of one template at the same time: the lock makes the second
+// one see the finished template.
+func TestParallelCreateAndClone(t *testing.T) {
+	f := newFake("170002")
+	var adv sync.Mutex
+	var running, maxRunning int32
+	o := Ops{
+		Dial: func(context.Context, string, string) (DB, error) { return &lockConn{f: f, adv: &adv}, nil },
+		RunCmd: func(context.Context, string, []string) error {
+			n := atomic.AddInt32(&running, 1)
+			if n > maxRunning {
+				maxRunning = n
+			}
+			time.Sleep(60 * time.Millisecond)
+			atomic.AddInt32(&running, -1)
+			return nil
+		},
+		Sleep: func(time.Duration) {},
+	}
+	var wg sync.WaitGroup
+	var skipped, made, cloneErr int32
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out, err := o.Create(bg, opt("auto", "no"), CreateInput{Migrate: "x", Fingerprint: "ab"})
+			if err != nil {
+				t.Error(err)
+			} else if out.Skipped {
+				atomic.AddInt32(&skipped, 1)
+			} else {
+				atomic.AddInt32(&made, 1)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() { // a clone that starts while the template is made
+		defer wg.Done()
+		time.Sleep(20 * time.Millisecond)
+		if _, err := o.Clone(bg, opt("auto", "no"), CloneInput{Names: []string{"c1"}}); err != nil {
+			atomic.AddInt32(&cloneErr, 1)
+		}
+	}()
+	wg.Wait()
+	if made != 1 || skipped != 1 || maxRunning != 1 || cloneErr != 0 {
+		t.Errorf("made %d skipped %d max running %d clone errors %d", made, skipped, maxRunning, cloneErr)
+	}
+	if n := count(f.execs, "CREATE DATABASE \"tpl\""); n != 1 {
+		t.Errorf("template created %d times", n)
 	}
 }

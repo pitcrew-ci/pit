@@ -222,3 +222,46 @@ func TestHelperCommand(t *testing.T) {
 		t.Errorf("code %d", ExitCode(err))
 	}
 }
+
+func TestFingerprintIncludesMigrateCommand(t *testing.T) {
+	useFakeDial(t, nil)
+	dir := sectorsDir(t)
+	files := t.TempDir()
+	os.WriteFile(filepath.Join(files, "a.sql"), []byte("x"), 0o644)
+	run := func(migrate string) string {
+		t.Helper()
+		var seen string
+		old, oldRun := pgDialer, pgRunCmd
+		pgDialer = func(_ context.Context, _, _ string) (pgtemplate.DB, error) {
+			return fpDB{&seen}, nil
+		}
+		pgRunCmd = func(context.Context, string, []string) error { return nil }
+		defer func() { pgDialer, pgRunCmd = old, oldRun }()
+		if err, _, _ := runPit(t, "garage", "pg-template", "create", "--template", "t", "--migrate", migrate, "--fingerprint-files", filepath.Join(files, "*.sql"), "--dsn", testDSN); err != nil {
+			t.Fatal(err)
+		}
+		return seen
+	}
+	a, b := run("one"), run("two")
+	if a == "" || a == b {
+		t.Errorf("%q %q", a, b)
+	}
+	_ = dir
+}
+
+// fpDB records the comment that create sets on the template.
+type fpDB struct{ seen *string }
+
+func (f fpDB) Exec(_ context.Context, sql string, _ ...any) error {
+	if strings.HasPrefix(sql, "COMMENT ON DATABASE") && strings.Contains(sql, "pit-template:") {
+		*f.seen = sql
+	}
+	return nil
+}
+func (f fpDB) QueryStrings(_ context.Context, sql string, _ ...any) ([]string, error) {
+	if sql == "SHOW server_version_num" {
+		return []string{"170002"}, nil
+	}
+	return nil, nil
+}
+func (f fpDB) Close(context.Context) error { return nil }

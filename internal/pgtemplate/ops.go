@@ -4,6 +4,7 @@ package pgtemplate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -57,6 +58,8 @@ const (
 	cloneMark    = "pit-clone:"
 
 	commentQuery = `SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = $1`
+	lockQuery    = `SELECT 1 FROM (SELECT pg_advisory_lock(hashtext($1))) l`
+	buildingMark = "pit-building:"
 	clonesQuery  = `SELECT datname FROM pg_database WHERE shobj_description(oid, 'pg_database') = $1 ORDER BY datname`
 
 	maxInUseTries = 5
@@ -98,6 +101,13 @@ func (o Ops) open(ctx context.Context, opt Options, out *Outcome) (*session, err
 		return nil, err
 	}
 	s := &session{db: db}
+	// One session lock for each template name on this database. It stays until
+	// the connection closes. It serializes create, clone and drop of one
+	// template, so a clone never reads a template that is half made.
+	if _, err = db.QueryStrings(ctx, lockQuery, templateMark+opt.Template); err != nil {
+		_ = db.Close(ctx)
+		return nil, err
+	}
 	vs, err := db.QueryStrings(ctx, "SHOW server_version_num")
 	if err != nil || len(vs) != 1 {
 		_ = db.Close(ctx)
@@ -185,6 +195,34 @@ func (o Ops) copyDB(ctx context.Context, s *session, name, template string, out 
 	}
 }
 
+// dropDB drops a database. PostgreSQL 13 and newer: WITH (FORCE) ends open
+// sessions, so a leaked connection does not block the drop.
+func (s *session) dropDB(ctx context.Context, name string) error {
+	q := `DROP DATABASE ` + quote(name)
+	if s.version >= 130000 {
+		q += " WITH (FORCE)"
+	}
+	return s.exec(ctx, q)
+}
+
+// dropClones drops the databases that carry the clone marker of template.
+func (s *session) dropClones(ctx context.Context, template string, out *Outcome) error {
+	clones, err := s.db.QueryStrings(ctx, clonesQuery, cloneMark+template)
+	if err != nil {
+		return err
+	}
+	for _, n := range clones {
+		if err := ValidName(n); err != nil {
+			return err
+		}
+		if err := s.dropDB(ctx, n); err != nil {
+			return err
+		}
+		out.Databases = append(out.Databases, n)
+	}
+	return nil
+}
+
 func quote(n string) string { return `"` + n + `"` }
 
 // Create makes the template database.
@@ -224,14 +262,19 @@ func (o Ops) Create(ctx context.Context, opt Options, in CreateInput) (out Outco
 		return
 	}
 	if exists {
-		if !strings.HasPrefix(cm, templateMark) {
+		if !strings.HasPrefix(cm, templateMark) && !strings.HasPrefix(cm, buildingMark) {
 			err = fmt.Errorf("database %s exists and is not a pit template", t)
+			return
+		}
+		// The clones of the old template have the old schema: drop them.
+		var old Outcome
+		if err = s.dropClones(ctx, t, &old); err != nil {
 			return
 		}
 		if err = s.exec(ctx, `ALTER DATABASE `+quote(t)+` IS_TEMPLATE false`); err != nil {
 			return
 		}
-		if err = s.exec(ctx, `DROP DATABASE `+quote(t)); err != nil {
+		if err = s.dropDB(ctx, t); err != nil {
 			return
 		}
 	}
@@ -244,8 +287,17 @@ func (o Ops) Create(ctx context.Context, opt Options, in CreateInput) (out Outco
 		if err = o.copyDB(ctx, s, t, in.Source, &out); err != nil {
 			return
 		}
+		if err = s.exec(ctx, `COMMENT ON DATABASE `+quote(t)+` IS '`+buildingMark+`'`); err != nil {
+			return
+		}
 	} else {
 		if err = s.exec(ctx, `CREATE DATABASE `+quote(t)); err != nil {
+			return
+		}
+		// Not complete until the migration ends. A later create drops a
+		// database with this marker and makes it again.
+		if err = s.exec(ctx, `COMMENT ON DATABASE `+quote(t)+` IS '`+buildingMark+`'`); err != nil {
+			_ = s.dropDB(context.WithoutCancel(ctx), t)
 			return
 		}
 		env := []string{"PGDATABASE=" + t}
@@ -267,8 +319,11 @@ func (o Ops) Create(ctx context.Context, opt Options, in CreateInput) (out Outco
 			env = append(env, "DATABASE_URL="+u)
 		}
 		if rerr := o.RunCmd(ctx, in.Migrate, env); rerr != nil {
-			_ = s.exec(ctx, `DROP DATABASE `+quote(t))
 			err = fmt.Errorf("migration command failed: %w", rerr)
+			// The context can be cancelled: the cleanup uses a new one.
+			if derr := s.dropDB(context.WithoutCancel(ctx), t); derr != nil {
+				err = errors.Join(err, fmt.Errorf("cleanup failed, the next create replaces the template: %w", derr))
+			}
 			return
 		}
 	}
@@ -322,6 +377,10 @@ func (o Ops) Clone(ctx context.Context, opt Options, in CloneInput) (out Outcome
 				err = fmt.Errorf("database %s already exists", n)
 				return
 			case "reuse":
+				if cm != cloneMark+opt.Template {
+					err = fmt.Errorf("database %s exists and is not a clone of %s", n, opt.Template)
+					return
+				}
 				out.Databases = append(out.Databases, n)
 				continue
 			case "replace":
@@ -329,7 +388,7 @@ func (o Ops) Clone(ctx context.Context, opt Options, in CloneInput) (out Outcome
 					err = fmt.Errorf("database %s exists and is not a pit clone", n)
 					return
 				}
-				if err = s.exec(ctx, `DROP DATABASE `+quote(n)); err != nil {
+				if err = s.dropDB(ctx, n); err != nil {
 					return
 				}
 			}
@@ -359,18 +418,8 @@ func (o Ops) Drop(ctx context.Context, opt Options, clonesOnly bool) (out Outcom
 		return
 	}
 	defer s.db.Close(ctx)
-	clones, err := s.db.QueryStrings(ctx, clonesQuery, cloneMark+opt.Template)
-	if err != nil {
+	if err = s.dropClones(ctx, opt.Template, &out); err != nil {
 		return
-	}
-	for _, n := range clones {
-		if err = ValidName(n); err != nil {
-			return
-		}
-		if err = s.exec(ctx, `DROP DATABASE `+quote(n)); err != nil {
-			return
-		}
-		out.Databases = append(out.Databases, n)
 	}
 	if clonesOnly {
 		return
@@ -379,11 +428,11 @@ func (o Ops) Drop(ctx context.Context, opt Options, clonesOnly bool) (out Outcom
 	if err != nil {
 		return
 	}
-	if exists && strings.HasPrefix(cm, templateMark) {
+	if exists && (strings.HasPrefix(cm, templateMark) || strings.HasPrefix(cm, buildingMark)) {
 		if err = s.exec(ctx, `ALTER DATABASE `+quote(opt.Template)+` IS_TEMPLATE false`); err != nil {
 			return
 		}
-		if err = s.exec(ctx, `DROP DATABASE `+quote(opt.Template)); err != nil {
+		if err = s.dropDB(ctx, opt.Template); err != nil {
 			return
 		}
 		out.Databases = append(out.Databases, opt.Template)

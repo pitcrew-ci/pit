@@ -72,6 +72,8 @@ func (f *fakeDB) QueryStrings(_ context.Context, sql string, args ...any) ([]str
 	switch {
 	case sql == "SHOW server_version_num":
 		return []string{f.version}, nil
+	case strings.HasPrefix(sql, "SELECT 1 FROM (SELECT pg_advisory_lock"):
+		return []string{"1"}, nil
 	case sql == "SHOW fsync":
 		return []string{f.fsync}, nil
 	case sql == "SHOW data_directory":
@@ -114,4 +116,32 @@ func count(list []string, prefix string) int {
 		}
 	}
 	return n
+}
+
+// lockConn is one connection to a shared fake server. It holds a real lock
+// for the advisory lock query, so two connections exclude each other.
+type lockConn struct {
+	f    *fakeDB
+	adv  *sync.Mutex
+	held bool
+}
+
+func (c *lockConn) Exec(ctx context.Context, sql string, args ...any) error {
+	return c.f.Exec(ctx, sql, args...)
+}
+
+func (c *lockConn) QueryStrings(ctx context.Context, sql string, args ...any) ([]string, error) {
+	if strings.HasPrefix(sql, "SELECT 1 FROM (SELECT pg_advisory_lock") && !c.held {
+		c.adv.Lock()
+		c.held = true
+	}
+	return c.f.QueryStrings(ctx, sql, args...)
+}
+
+func (c *lockConn) Close(context.Context) error {
+	if c.held {
+		c.held = false
+		c.adv.Unlock()
+	}
+	return nil
 }

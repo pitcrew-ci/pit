@@ -180,7 +180,9 @@ func newPgTemplateCmd(version string) *cobra.Command {
 		Long: "Make one migrated PostgreSQL template database, and clone it for each test file or test worker.\n" +
 			"For CI only. The url and env outputs hold the password: keep them out of the job log.\n" +
 			"The connection comes from --dsn, then DATABASE_URL, then the libpq variables.\n" +
-			"The exit code is 0 on success, 1 for a connection, SQL or migration failure, and 2 for a usage error.",
+			"The exit code is 0 on success, 1 for a connection, SQL or migration failure, and 2 for a usage error.\n" +
+			"A usage error that depends on the server version (for example --strategy clone on PostgreSQL 17) comes after the connection, and pit writes no span for it.\n" +
+			"One advisory lock for each template name, in the maintenance database, serializes create, clone and drop of one template.",
 	}
 	p := root.PersistentFlags()
 	p.StringVar(&f.dsn, "dsn", "", "connection URL (default: DATABASE_URL, then the libpq variables)")
@@ -207,6 +209,11 @@ func newPgTemplateCmd(version string) *cobra.Command {
 			fp, err := fingerprint(globs)
 			if err != nil {
 				return usageErr(err)
+			}
+			if fp != "" {
+				// A changed migrate command or source gives a new template.
+				sum := sha256.Sum256([]byte(fp + "\nmigrate:" + migrate + "\nsource:" + source))
+				fp = hex.EncodeToString(sum[:])
 			}
 			out, err := newPgOps().Create(cmd.Context(), f.options(version), pgtemplate.CreateInput{Source: source, Migrate: migrate, Fingerprint: fp, Force: force})
 			return pgFinish(cmd, version, f.resolveDSN(), out, err)
