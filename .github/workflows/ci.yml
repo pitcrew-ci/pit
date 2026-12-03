@@ -75,6 +75,60 @@ jobs:
           "$pit" undercut --revert
           echo "second revert ok"
 
+  build-linux:
+    # Static pit binaries for the Alpine job.
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: CGO_ENABLED=0 go build -o pit ./cmd/pit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pit-linux-${{ matrix.arch }}
+          path: pit
+
+  alpine:
+    # pit on Alpine (musl): libc detection, the musl library download, the
+    # LD_PRELOAD load, the count records and the skip mode. The container
+    # image has no glibc, so the pit binary comes from a build job.
+    needs: build-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    container: alpine:3.22
+    steps:
+      - name: Install the tools
+        run: apk add --no-cache python3 nodejs git
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pit-linux-${{ matrix.arch }}
+          path: bin
+      - name: Check pit on Alpine
+        run: |
+          chmod +x bin/pit
+          sh scripts/alpine-check.sh "$PWD/bin/pit"
+
   build:
     strategy:
       fail-fast: false
