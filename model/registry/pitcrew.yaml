@@ -187,6 +187,12 @@ groups:
       - ref: pitcrew.probe.schema
         requirement_level: required
 
+  - id: event.pitcrew.telemetry.error
+    type: event
+    name: pitcrew.telemetry.error
+    stability: development
+    brief: Records that the telemetry command failed. The body holds a short reason.
+
   - id: event.pitcrew.doctor.finding
     type: event
     name: pitcrew.doctor.finding

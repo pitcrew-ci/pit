@@ -35,6 +35,8 @@ const (
 const (
 	// Records a finding from a garage doctor check.
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
+	// Records that the telemetry command failed. The body holds a short reason.
+	PitcrewTelemetryError = "pitcrew.telemetry.error"
 	// Records a runner telemetry snapshot from the probe.
 	PitcrewTelemetrySnapshot = "pitcrew.telemetry.snapshot"
 	// Records the outcome of a single undercut action.

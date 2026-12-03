@@ -109,7 +109,7 @@ func recordFailure(c ci.Context, version, msg string) error {
 	rec := &logspb.LogRecord{
 		TimeUnixNano: now, ObservedTimeUnixNano: now,
 		SeverityNumber: logspb.SeverityNumber_SEVERITY_NUMBER_ERROR, SeverityText: "ERROR",
-		EventName:  semconv.PitcrewTelemetrySnapshot,
+		EventName:  semconv.PitcrewTelemetryError,
 		Body:       &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "telemetry failed: " + msg}},
 		Attributes: []*commonpb.KeyValue{kv},
 	}

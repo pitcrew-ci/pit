@@ -96,6 +96,8 @@ func Convert(probeJSON []byte, res *resourcepb.Resource) (otlpout.Batch, error) 
 		return otlpout.Batch{}, fmt.Errorf("unknown probe schema %q (want %s)", schema, ProbeSchema)
 	}
 
+	probe = Sanitize(probe)
+
 	out := &resourcepb.Resource{}
 	if res != nil {
 		out.Attributes = append(out.Attributes, res.Attributes...)

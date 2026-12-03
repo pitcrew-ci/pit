@@ -32,7 +32,10 @@ func applyNosync(ctx context.Context, c ci.Context, o Options, fsRoot string, ou
 	}
 	preload := path
 	if old := os.Getenv("LD_PRELOAD"); old != "" {
-		preload = path + " " + old
+		preload = old
+		if !hasField(old, path) {
+			preload = path + " " + old
+		}
 	}
 	dir := filepath.Join(ci.ResultsDir(c, os.Getenv), "nosync")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -56,4 +59,14 @@ func applyNosync(ctx context.Context, c ci.Context, o Options, fsRoot string, ou
 		fmt.Fprintf(out, "export %s=%s\n", v[0], shellQuote(v[1]))
 	}
 	return Result{"nosync", "applied", "mode " + o.Nosync + ", " + file + " (export lines printed)"}
+}
+
+// hasField reports whether the LD_PRELOAD value already holds path.
+func hasField(value, path string) bool {
+	for _, f := range strings.FieldsFunc(value, func(r rune) bool { return r == ' ' || r == ':' }) {
+		if f == path {
+			return true
+		}
+	}
+	return false
 }

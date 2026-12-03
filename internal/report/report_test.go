@@ -125,3 +125,14 @@ func TestSimpleJSON(t *testing.T) {
 		t.Fatalf("%s", data)
 	}
 }
+
+func TestRunnerIgnoresTelemetryError(t *testing.T) {
+	res := otlpout.NewResource(ci.Context{}, "test")
+	b := otlpout.Batch{Resource: res, Scope: "t", Logs: []*logspb.LogRecord{{
+		EventName: semconv.PitcrewTelemetryError, SeverityText: "ERROR",
+		Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "telemetry failed"}},
+	}}}
+	if md := Markdown([]otlpout.Batch{b}); strings.Contains(md, "## Runner") {
+		t.Fatal(md)
+	}
+}

@@ -397,3 +397,39 @@ func TestReasonHasNoHomePath(t *testing.T) {
 		t.Fatalf("reason holds the home path: %s", res[0].Reason)
 	}
 }
+
+func TestNosyncNoDoublePreload(t *testing.T) {
+	setup(t, false)
+	envf := filepath.Join(t.TempDir(), "env")
+	c := ci.Context{InActions: true, EnvFile: envf}
+	run := func() {
+		if _, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	data, _ := os.ReadFile(envf)
+	var first string
+	for _, l := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(l, "LD_PRELOAD=") {
+			first = strings.TrimPrefix(l, "LD_PRELOAD=")
+		}
+	}
+	if first == "" {
+		t.Fatal("no LD_PRELOAD")
+	}
+	t.Setenv("LD_PRELOAD", first)
+	os.Remove(envf)
+	run()
+	data, _ = os.ReadFile(envf)
+	if !strings.Contains(string(data), "LD_PRELOAD="+first+"\n") {
+		t.Fatalf("library added twice:\n%s", data)
+	}
+	t.Setenv("LD_PRELOAD", "/usr/lib/libjemalloc.so")
+	os.Remove(envf)
+	run()
+	data, _ = os.ReadFile(envf)
+	if !strings.Contains(string(data), " /usr/lib/libjemalloc.so\n") {
+		t.Fatalf("old value lost:\n%s", data)
+	}
+}

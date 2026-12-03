@@ -53,7 +53,9 @@ func Markdown(bs []otlpout.Batch) string {
 				doctor = append(doctor, fmt.Sprintf("- %s `%s`: %s", l.SeverityText,
 					strAttr(l.Attributes, semconv.PitcrewDoctorCheck), esc(l.Body.GetStringValue())))
 			case semconv.PitcrewTelemetrySnapshot:
-				snapshot = attrMap(l.Body.GetKvlistValue().GetValues())
+				if kv := l.Body.GetKvlistValue(); kv != nil {
+					snapshot = attrMap(kv.GetValues())
+				}
 			}
 		}
 		for _, m := range b.Metrics {

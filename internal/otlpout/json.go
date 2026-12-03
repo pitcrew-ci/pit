@@ -54,7 +54,13 @@ func convertIDs(data []byte, f func(string) (string, bool)) ([]byte, error) {
 		return nil, err
 	}
 	walk(tree, f)
-	return json.Marshal(tree)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(tree); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 func walk(v any, f func(string) (string, bool)) {
