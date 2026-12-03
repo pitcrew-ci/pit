@@ -1,0 +1,6 @@
+/pit
+/build/
+/.cache/
+*.test
+*.out
+coverage.txt
