@@ -77,18 +77,15 @@ check_mode count "errno 22"
 check_mode skip ok
 
 echo "== telemetry without bash"
+# pit runs the probe with /bin/sh (busybox ash). Bash is not needed.
 if command -v bash > /dev/null 2>&1; then
-  echo "bash is present: skip this check"
-else
-  out=$("$pit" telemetry 2>&1 || true)
-  echo "$out"
-  case "$out" in
-    *"apk add bash"*) ;;
-    *) fail "telemetry without bash: the message does not give the apk hint" ;;
-  esac
+  fail "the image has bash: this check needs an image without bash"
 fi
-
-echo "== telemetry with bash"
-apk add --no-cache bash > /dev/null
-"$pit" telemetry --strict
+rc=0
+out=$("$pit" telemetry --strict 2>&1) || rc=$?
+echo "$out"
+case "$out" in
+  *"needs bash"* | *"apk add bash"*) fail "telemetry without bash: pit still asks for bash" ;;
+esac
+[ "$rc" -eq 0 ] || fail "telemetry without bash failed"
 echo "alpine checks passed"

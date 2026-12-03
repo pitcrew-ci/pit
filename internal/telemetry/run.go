@@ -16,19 +16,37 @@ import (
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
-// ErrNoBash is the error when bash is not in PATH. Alpine has no bash by default.
-var ErrNoBash = errors.New("the probe needs bash. Install it, for example: apk add bash")
+// ErrNoShell is the error when neither /bin/sh nor bash is present. The probe
+// needs a POSIX sh. Every normal system has /bin/sh, also Alpine (busybox).
+var ErrNoShell = errors.New("the probe needs a POSIX sh, and /bin/sh and bash are missing. Install a shell, for example: apk add busybox")
 
-// lookPath is a variable so that a test can simulate a missing bash.
-var lookPath = exec.LookPath
+// binSh is the path of the system shell. lookPath finds bash for the
+// fallback. Both are variables so that a test can simulate a missing shell.
+var (
+	binSh    = "/bin/sh"
+	lookPath = exec.LookPath
+)
 
-// Run runs bash probe.sh and returns the path of the sanitized JSON file.
+// shell returns the shell that runs the probe: /bin/sh, or bash when
+// /bin/sh is missing.
+func shell() (string, error) {
+	if st, err := os.Stat(binSh); err == nil && !st.IsDir() {
+		return binSh, nil
+	}
+	if p, err := lookPath("bash"); err == nil {
+		return p, nil
+	}
+	return "", ErrNoShell
+}
+
+// Run runs /bin/sh probe.sh and returns the path of the sanitized JSON file.
 // The probe writes its raw output to a private temporary folder. Run passes
 // the raw JSON through Sanitize and writes only the result to the results
 // folder. The raw file and the raw summary never enter the results folder.
 func Run(ctx context.Context, c ci.Context, probePath string, args []string) (string, error) {
-	if _, err := lookPath("bash"); err != nil {
-		return "", ErrNoBash
+	sh, err := shell()
+	if err != nil {
+		return "", err
 	}
 	dir := filepath.Join(ci.ResultsDir(c, os.Getenv), "probe")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -44,7 +62,7 @@ func Run(ctx context.Context, c ci.Context, probePath string, args []string) (st
 		platform = "local"
 	}
 	full := append([]string{probePath, "--out", raw, "--label", "pit", "--platform", platform}, args...)
-	cmd := exec.CommandContext(ctx, "bash", full...)
+	cmd := exec.CommandContext(ctx, sh, full...)
 	// The probe must not write its raw summary to the job summary or its
 	// raw paths to the step outputs.
 	cmd.Env = append(os.Environ(), "GITHUB_STEP_SUMMARY=", "GITHUB_OUTPUT=")

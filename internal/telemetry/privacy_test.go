@@ -73,3 +73,44 @@ func TestSanitizeKeepsMountLabels(t *testing.T) {
 		t.Fatalf("%v", d)
 	}
 }
+
+func TestSanitizeKeepsMacosKeys(t *testing.T) {
+	raw := `{"schema":"pitcrew.runner-probe/v1","probe_version":2,
+"meta":{"schema":"pitcrew.runner-probe/v1","clock_resolution_ms":10,"bash_version":"3.2.57","runner_name":"secretbox"},
+"macos":{"sip_status":"enabled","spotlight_root":"disabled","memory_pressure_level":1,"page_size":16384,
+"pages_free":1,"pages_active":2,"pages_inactive":3,"pages_wired":4,"pages_compressed":5,
+"pageins":6,"pageouts":7,"swapins":8,"swapouts":9,"mem_available_mb":10,
+"rosetta_translated":0,"rosetta_installed":true,"root_fs_personality":"APFS","root_solid_state":1,
+"root_virtual":null,"root_block_size":4096,"root_encrypted":0,"ram_disks":0,
+"softwareupdate_auto_check":1,"timemachine_auto_backup":null,"brew_prefix_kind":"opt_homebrew",
+"brew_version":"Homebrew 4.4.0","xcode_version":"Xcode 16.0","hw_model":"VirtualMac2,1",
+"perflevel0_cpus":4,"perflevel1_cpus":null,"cachelinesize":128,"l2cachesize":4194304,
+"volume_name":"Secret Disk","serial":"C02XYZ","home":"/Users/alice"}}`
+	m, err := ParseProbe([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Sanitize(m)
+	mac, ok := out["macos"].(map[string]any)
+	if !ok {
+		t.Fatalf("macos section dropped: %v", out)
+	}
+	if len(mac) != 32 {
+		t.Fatalf("want 32 keys, got %d: %v", len(mac), mac)
+	}
+	for _, bad := range []string{"volume_name", "serial", "home"} {
+		if _, found := mac[bad]; found {
+			t.Fatalf("key %s must be dropped", bad)
+		}
+	}
+	meta := out["meta"].(map[string]any)
+	if _, found := meta["clock_resolution_ms"]; !found {
+		t.Fatalf("clock_resolution_ms dropped: %v", meta)
+	}
+	if _, found := meta["bash_version"]; found {
+		t.Fatalf("bash_version must be dropped")
+	}
+	if mac["root_virtual"] != nil || mac["hw_model"] != "VirtualMac2,1" {
+		t.Fatalf("%v", mac)
+	}
+}

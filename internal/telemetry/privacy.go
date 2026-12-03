@@ -16,7 +16,7 @@ type section func(in map[string]any, f func(string) string) any
 
 var keepSections = map[string]section{
 	"meta": keys("schema", "probe_version", "platform", "label", "start_utc", "start_ms", "os_kind",
-		"runner_os", "runner_arch", "runner_environment", "image_os", "image_version"),
+		"runner_os", "runner_arch", "runner_environment", "image_os", "image_version", "clock_resolution_ms"),
 	"timing": nonStrings,
 	"os": keys("kernel_name", "kernel_release", "kernel_version", "machine", "id", "version_id",
 		"pretty_name", "pid1", "page_size", "build"),
@@ -28,6 +28,16 @@ var keepSections = map[string]section{
 	"network": network,
 	"virt": keys("vm", "container", "dmi_sys_vendor", "dmi_product_name", "dev_kvm", "dev_kvm_rw",
 		"kvm_nested_param", "dockerenv", "containerenv", "xen", "hv_vmm_present"),
+	// The macos section holds no host name, user name, volume name, UUID or
+	// serial number (the probe tests this). Only these keys pass.
+	"macos": keys("sip_status", "spotlight_root", "memory_pressure_level", "page_size",
+		"pages_free", "pages_active", "pages_inactive", "pages_wired", "pages_compressed",
+		"pageins", "pageouts", "swapins", "swapouts", "mem_available_mb",
+		"rosetta_translated", "rosetta_installed", "root_fs_personality", "root_solid_state",
+		"root_virtual", "root_block_size", "root_encrypted", "ram_disks",
+		"softwareupdate_auto_check", "timemachine_auto_backup", "brew_prefix_kind",
+		"brew_version", "xcode_version", "hw_model", "perflevel0_cpus", "perflevel1_cpus",
+		"cachelinesize", "l2cachesize"),
 	"gpu": gpu,
 	"containers": keys("docker_client", "docker_server", "storage_driver", "cgroup_driver", "cgroup_version",
 		"docker_log_driver", "docker_userland_proxy", "ncpu", "mem_mb", "images", "containers",
