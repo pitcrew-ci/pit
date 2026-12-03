@@ -56,7 +56,7 @@ jobs:
           pit="$RUNNER_TEMP/pit"
           dir="$RUNNER_TEMP/smoke-tmpfs/"
           mkdir -p "$dir"
-          list_masked() { systemctl list-unit-files --state=masked --no-legend | awk '{print $1}' | sort; }
+          list_masked() { systemctl list-unit-files --state=masked,masked-runtime --no-legend | awk '{print $1}' | sort; }
           list_masked > "$RUNNER_TEMP/masked-before"
           "$pit" undercut --nosync off --hygiene --tmpfs "${dir}:64m"
           echo "after undercut:"
