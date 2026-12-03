@@ -1,0 +1,11 @@
+concurrency: x
+on:
+  pull_request_target:
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}

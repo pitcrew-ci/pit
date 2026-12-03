@@ -1,0 +1,4 @@
+on: push
+jobs:
+  a:
+    uses: ./.github/workflows/x.yml

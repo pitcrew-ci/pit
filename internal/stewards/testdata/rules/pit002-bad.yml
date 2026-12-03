@@ -1,0 +1,12 @@
+on: push
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    container:
+      image: alpine:3
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
+      options: -v /var/run/docker.sock:/s
+    steps:
+      - run: docker run -v /var/run/docker.sock:/var/run/docker.sock alpine true

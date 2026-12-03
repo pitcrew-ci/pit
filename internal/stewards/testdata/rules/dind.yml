@@ -1,0 +1,10 @@
+on: push
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    services:
+      d:
+        image: docker:27-dind
+    steps:
+      - run: echo a

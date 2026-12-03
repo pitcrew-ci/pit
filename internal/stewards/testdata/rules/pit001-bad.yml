@@ -1,0 +1,15 @@
+on: push
+jobs:
+  a:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    container:
+      image: alpine:3
+      options: --privileged --user 0
+    services:
+      s:
+        image: docker:27-dind
+    steps:
+      - run: |
+          echo start
+          docker run --privileged alpine true
