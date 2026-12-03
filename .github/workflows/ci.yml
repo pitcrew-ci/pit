@@ -137,7 +137,7 @@ jobs:
           "
       - name: Check the count
         run: |
-          bin/pit summary | tee summary.md
+          env -u GITHUB_STEP_SUMMARY bin/pit summary | tee summary.md
           grep -q '^| python3 | 50 |' summary.md
 
   alpine-docker:
