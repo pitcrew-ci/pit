@@ -118,6 +118,43 @@ reads `OTEL_EXPORTER_OTLP_ENDPOINT`. The results file and `--format otlp-json`
 use the OTLP/JSON form (integer enums, hex trace and span IDs). An export
 error exits with 1.
 
+### pit stewards lint
+
+Reads the workflow files in `.github/workflows` and reports risky and slow
+patterns. The command is static. It never runs a workflow, never calls an API
+and never reads a secret.
+
+```sh
+pit stewards lint
+pit stewards lint /path/to/repo --public true --fail-on warning
+pit stewards lint --sarif pit.sarif
+pit stewards lint --format json --disable PIT006 --trusted-owner my-org
+```
+
+Options: `--public auto|true|false`, `--fail-on error|warning|note|never`,
+`--sarif FILE`, `--format text|json`, `--disable ID`, `--trusted-owner NAME`
+and `--no-record`. Exit codes: 0 when no finding reaches the `--fail-on`
+level, 1 when a finding reaches it or a file cannot be parsed, 2 for a usage
+error.
+
+| ID | Name | Level |
+| --- | --- | --- |
+| `PIT000` | `parse-error` | error |
+| `PIT001` | `privileged-container` | error when public, else warning |
+| `PIT002` | `docker-socket` | error when public, else warning |
+| `PIT003` | `shared-cache` | warning |
+| `PIT004` | `pr-target-checkout` | error |
+| `PIT005` | `unpinned-action` | warning |
+| `PIT006` | `missing-timeout` | note |
+| `PIT007` | `missing-concurrency` | note |
+| `PIT008` | `duplicate-run` | note |
+| `PIT009` | `missing-path-filter` | note |
+| `PIT010` | `full-matrix` | note |
+
+Write `# pit-ignore: PIT005` on the line of a finding, or on the line before
+it, to hide that finding. The findings go to the results file as OTLP log
+records, and `pit summary` shows them in a "Stewards" section.
+
 ### pit version
 
 Prints `pit <version>`.

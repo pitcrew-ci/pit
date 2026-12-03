@@ -157,13 +157,15 @@ func TestSuppressOtherRule(t *testing.T) {
 }
 
 func TestFindSorted(t *testing.T) {
-	dir := filepath.Join("testdata", "find")
-	got, err := Find("testdata", dir)
+	got, err := Find("testdata", "find")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var base []string
 	for _, p := range got {
+		if filepath.Dir(p) != "find" {
+			t.Errorf("path %s is not relative to the root", p)
+		}
 		base = append(base, filepath.Base(p))
 	}
 	if !reflect.DeepEqual(base, []string{"D.YML", "a.yaml", "b.yml"}) {

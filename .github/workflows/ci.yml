@@ -3,13 +3,19 @@ name: ci
 on:
   push:
     branches: [main]
+  # pit-ignore: PIT009
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   test:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +32,8 @@ jobs:
         run: go test ./...
       - name: Vet
         run: go vet ./...
+      - name: Lint the workflow files
+        run: go run ./cmd/pit stewards lint . --public true --fail-on warning --no-record
       - name: Check the attribute registry
         run: bash scripts/semconv.sh check
       - name: Generate and compare
@@ -76,6 +84,7 @@ jobs:
           echo "second revert ok"
 
   build:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

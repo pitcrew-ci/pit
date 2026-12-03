@@ -64,10 +64,14 @@ type Step struct {
 }
 
 // Find returns the workflow files (*.yml and *.yaml) in dir, sorted. It does
-// not search sub-folders.
+// not search sub-folders. The dir is relative to root, or absolute. The
+// result paths are relative to root when dir is relative to root.
 func Find(root, dir string) ([]string, error) {
-	_ = root
-	ents, err := os.ReadDir(dir)
+	abs := dir
+	if !filepath.IsAbs(dir) {
+		abs = filepath.Join(root, dir)
+	}
+	ents, err := os.ReadDir(abs)
 	if err != nil {
 		return nil, err
 	}
