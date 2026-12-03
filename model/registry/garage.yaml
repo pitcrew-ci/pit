@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+
+groups:
+  - id: registry.pitcrew.garage.pg
+    type: attribute_group
+    display_name: Pitcrew Garage PostgreSQL Template Attributes
+    brief: Attributes for pit garage pg-template operations.
+    attributes:
+      - id: pitcrew.garage.pg.operation
+        type:
+          members:
+            - id: create
+              value: create
+              brief: Make a template database.
+              stability: development
+            - id: clone
+              value: clone
+              brief: Make clones of a template database.
+              stability: development
+            - id: drop
+              value: drop
+              brief: Drop clones and a template database.
+              stability: development
+        stability: development
+        brief: Operation of pit garage pg-template.
+        examples: ["clone"]
+      - id: pitcrew.garage.pg.strategy
+        type:
+          members:
+            - id: clone
+              value: clone
+              brief: FILE_COPY with file_copy_method set to clone (PostgreSQL 18 and a reflink file system).
+              stability: development
+            - id: file_copy
+              value: file_copy
+              brief: STRATEGY FILE_COPY.
+              stability: development
+            - id: wal_log
+              value: wal_log
+              brief: STRATEGY WAL_LOG.
+              stability: development
+            - id: legacy
+              value: legacy
+              brief: CREATE DATABASE without a STRATEGY clause (PostgreSQL before 15).
+              stability: development
+        stability: development
+        brief: Strategy that pit used to copy the template database.
+        examples: ["wal_log"]
+      - id: pitcrew.garage.pg.reflink
+        type:
+          members:
+            - id: "yes"
+              value: "yes"
+              brief: The data directory is on a reflink file system.
+              stability: development
+            - id: "no"
+              value: "no"
+              brief: The data directory is not on a reflink file system.
+              stability: development
+            - id: unknown
+              value: unknown
+              brief: pit cannot see the file system of the server.
+              stability: development
+        stability: development
+        brief: Whether the data directory of the server is on a reflink file system.
+        examples: ["unknown"]
+      - id: pitcrew.garage.pg.server_version_num
+        type: int
+        stability: development
+        brief: Value of server_version_num of the PostgreSQL server.
+        examples: [180001]
+      - id: pitcrew.garage.pg.database_count
+        type: int
+        stability: development
+        brief: Number of databases that the operation made or dropped.
+        examples: [4]
+
+  - id: event.pitcrew.garage.pg.fallback
+    type: event
+    name: pitcrew.garage.pg.fallback
+    stability: development
+    brief: Records that the server refused the strategy and pit made the clone without a strategy clause.
+    attributes:
+      - ref: pitcrew.garage.pg.strategy
+        requirement_level: required
