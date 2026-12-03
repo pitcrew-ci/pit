@@ -113,6 +113,19 @@ GitHub Enterprise Server). `pit garage apply` sets the server flags in a
 running container: postgres, mysql, mariadb, redis and valkey. Presets: postgres, mysql,
 mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
 
+### pit garage pg-template
+
+Makes one migrated PostgreSQL template database and a fast clone of it for each test file or test worker. For CI only.
+
+```sh
+pit garage pg-template create --template app_tpl --migrate 'npm run migrate' --fingerprint-files 'migrations/*.sql'
+pit garage pg-template clone  --template app_tpl --count 4 --format env
+pit garage pg-template drop   --template app_tpl
+pit garage pg-template helper jest
+```
+
+The connection comes from `--dsn`, then `DATABASE_URL`, then the libpq variables. `pit` connects over TCP or a Unix socket and never runs `docker exec`. `--strategy auto` reads `SHOW fsync` and picks `legacy` before PostgreSQL 15, `file_copy` when fsync is off, and `wal_log` when fsync is on. `clone` (PostgreSQL 18) only with `--strategy clone`: it was not faster than `file_copy` in our measurement. The server refuses a strategy: `pit` retries one time without the clause and logs a warning. The `url` and `env` outputs hold the password: keep them out of the job log. The measured times are in the docs page. Helper files: `jest`, `pytest`, `go`.
+
 ### pit summary
 
 Converts the nosync records to metrics (once). Then it writes a Markdown

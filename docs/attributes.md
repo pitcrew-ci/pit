@@ -11,6 +11,11 @@
 | `pitcrew.garage.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of a garage apply action. |
 | `pitcrew.garage.service` | string | development | Preset name of the service that garage changed. |
 | `pitcrew.garage.setting` | string | development | Server setting that garage applied or skipped. The value restart means a container restart. |
+| `pitcrew.garage.pg.database_count` | int | development | Number of databases that the operation made or dropped. |
+| `pitcrew.garage.pg.operation` | enum (`create`, `clone`, `drop`) | development | Operation of pit garage pg-template. |
+| `pitcrew.garage.pg.reflink` | enum (`yes`, `no`, `unknown`) | development | Whether the data directory of the server is on a reflink file system. |
+| `pitcrew.garage.pg.server_version_num` | int | development | Value of server_version_num of the PostgreSQL server. |
+| `pitcrew.garage.pg.strategy` | enum (`clone`, `file_copy`, `wal_log`, `legacy`) | development | Strategy that pit used to copy the template database. |
 | `pitcrew.laps.baseline.count` | int | development | Count of baseline runs that have a value for the step. |
 | `pitcrew.laps.baseline.p50` | double | development | Median duration of the step in the baseline runs, in seconds. |
 | `pitcrew.laps.baseline.p95` | double | development | 95th percentile duration of the step in the baseline runs, in seconds. |
@@ -64,6 +69,7 @@
 | --- | --- | --- |
 | `pitcrew.doctor.finding` | development | Records a finding from a telemetry doctor check. |
 | `pitcrew.garage.apply` | development | Records the outcome of a single garage apply action. |
+| `pitcrew.garage.pg.fallback` | development | Records that the server refused the strategy and pit made the clone without a strategy clause. |
 | `pitcrew.laps.verdict` | development | Records a regression or an improvement that pit laps found for one step. |
 | `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
 | `pitcrew.sectors.error` | development | Records that the command of a step did not start. The body holds a short reason. |

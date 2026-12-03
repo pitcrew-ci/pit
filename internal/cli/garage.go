@@ -73,6 +73,7 @@ func newGarageCmd(version string) *cobra.Command {
 	p.Flags().BoolVar(&noCommand, "no-command", false, "services format: leave out the command key (GitHub Enterprise Server); use pit garage apply")
 	g.AddCommand(p)
 	g.AddCommand(newGarageApplyCmd(version))
+	g.AddCommand(newPgTemplateCmd(version))
 	return g
 }
 

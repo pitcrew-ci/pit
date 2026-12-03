@@ -15,6 +15,16 @@ const (
 	PitcrewGarageService = "pitcrew.garage.service"
 	// Server setting that garage applied or skipped. The value restart means a container restart.
 	PitcrewGarageSetting = "pitcrew.garage.setting"
+	// Number of databases that the operation made or dropped.
+	PitcrewGaragePgDatabaseCount = "pitcrew.garage.pg.database_count"
+	// Operation of pit garage pg-template.
+	PitcrewGaragePgOperation = "pitcrew.garage.pg.operation"
+	// Whether the data directory of the server is on a reflink file system.
+	PitcrewGaragePgReflink = "pitcrew.garage.pg.reflink"
+	// Value of server_version_num of the PostgreSQL server.
+	PitcrewGaragePgServerVersionNum = "pitcrew.garage.pg.server_version_num"
+	// Strategy that pit used to copy the template database.
+	PitcrewGaragePgStrategy = "pitcrew.garage.pg.strategy"
 	// Count of baseline runs that have a value for the step.
 	PitcrewLapsBaselineCount = "pitcrew.laps.baseline.count"
 	// Median duration of the step in the baseline runs, in seconds.
@@ -109,6 +119,8 @@ const (
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
 	// Records the outcome of a single garage apply action.
 	PitcrewGarageApply = "pitcrew.garage.apply"
+	// Records that the server refused the strategy and pit made the clone without a strategy clause.
+	PitcrewGaragePgFallback = "pitcrew.garage.pg.fallback"
 	// Records a regression or an improvement that pit laps found for one step.
 	PitcrewLapsVerdictEvent = "pitcrew.laps.verdict"
 	// Records what skip mode saves at most, from the calls that count mode measured.

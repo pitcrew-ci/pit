@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+// For CI only. Printed by: pit garage pg-template helper go
+//
+// Save it as main_test.go in a package with database tests. It needs
+// github.com/jackc/pgx/v5. Each test package gets a clone of the template
+// database in PIT_PG_TEMPLATE. DATABASE_URL points to the clone while the tests
+// run. The admin URL stays in PIT_PG_ADMIN_URL. The clone is dropped at the end.
+//
+// Limits:
+//   - TestMain runs after the initialization of package variables. A package
+//     variable that reads DATABASE_URL gets the admin URL. Read DATABASE_URL
+//     when the test connects, not at the initialization of a package variable.
+//   - If the test process is killed, the clone stays. The command
+//     pit garage pg-template drop removes it (it has the marker pit-clone:).
+//     The name has the process id and the start time, so a leftover clone never
+//     blocks the next run.
+//   - It needs PostgreSQL 13 or newer to end open sessions at the end. On older
+//     servers it drops the clone without WITH (FORCE).
+package yourpkg_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Same rule as pit garage pg-template clone --key.
+func cloneName(template, key string) string {
+	sum := sha256.Sum256([]byte(key))
+	suffix := "_" + hex.EncodeToString(sum[:])[:12]
+	if len(template)+len(suffix) > 63 {
+		template = template[:63-len(suffix)]
+	}
+	return template + suffix
+}
+
+// moduleRelDir returns the directory of the package, relative to go.mod.
+func moduleRelDir() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for dir := wd; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			rel, err := filepath.Rel(dir, wd)
+			return filepath.ToSlash(rel), err
+		}
+		if filepath.Dir(dir) == dir {
+			return filepath.ToSlash(wd), nil
+		}
+	}
+}
+
+var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+// adminQuery returns the first column of the first row, or "" for no row.
+func adminQuery(ctx context.Context, admin, sql string, args ...any) (string, bool, error) {
+	conn, err := pgx.Connect(ctx, admin)
+	if err != nil {
+		return "", false, err
+	}
+	defer conn.Close(ctx)
+	var c *string
+	err = conn.QueryRow(ctx, sql, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...).Scan(&c)
+	if err == pgx.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if c == nil {
+		return "", true, nil
+	}
+	return *c, true, nil
+}
+
+// dropSQL returns the DROP statement. WITH (FORCE) needs PostgreSQL 13 or newer.
+func dropSQL(ctx context.Context, admin, name string) string {
+	q := fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, name)
+	if v, ok, err := adminQuery(ctx, admin, `SHOW server_version_num`); err == nil && ok {
+		if n, err := strconv.Atoi(v); err == nil && n >= 130000 {
+			q += " WITH (FORCE)"
+		}
+	}
+	return q
+}
+
+func adminExec(ctx context.Context, admin, sql string) error {
+	conn, err := pgx.Connect(ctx, admin)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	_, err = conn.Exec(ctx, sql, pgx.QueryExecModeSimpleProtocol)
+	return err
+}
+
+func TestMain(m *testing.M) {
+	ctx := context.Background()
+	template := os.Getenv("PIT_PG_TEMPLATE")
+	admin := os.Getenv("PIT_PG_ADMIN_URL")
+	if admin == "" {
+		admin = os.Getenv("DATABASE_URL")
+	}
+	if template == "" || admin == "" {
+		fmt.Fprintln(os.Stderr, "PIT_PG_TEMPLATE and DATABASE_URL must be set")
+		os.Exit(1)
+	}
+	if !nameRE.MatchString(template) {
+		fmt.Fprintln(os.Stderr, "PIT_PG_TEMPLATE is not a valid database name")
+		os.Exit(1)
+	}
+	key, err := moduleRelDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	name := cloneName(template, fmt.Sprintf("%s:%d:%d", key, os.Getpid(), time.Now().UnixNano()))
+	comment, exists, err := adminQuery(ctx, admin, `SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = $1`, name)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "clone failed:", err)
+		os.Exit(1)
+	}
+	if exists {
+		if !strings.HasPrefix(comment, "pit-clone:") {
+			fmt.Fprintf(os.Stderr, "database %s exists and is not a pit clone\n", name)
+			os.Exit(1)
+		}
+		_ = adminExec(ctx, admin, dropSQL(ctx, admin, name))
+	}
+	if err := adminExec(ctx, admin, fmt.Sprintf(`CREATE DATABASE "%s" TEMPLATE "%s"`, name, template)); err != nil {
+		fmt.Fprintln(os.Stderr, "clone failed:", err)
+		os.Exit(1)
+	}
+	_ = adminExec(ctx, admin, fmt.Sprintf(`COMMENT ON DATABASE "%s" IS 'pit-clone:%s'`, name, template))
+	u, err := url.Parse(admin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "bad DATABASE_URL")
+		os.Exit(1)
+	}
+	u.Path = "/" + name
+	os.Setenv("PIT_PG_ADMIN_URL", admin)
+	os.Setenv("DATABASE_URL", u.String())
+	code := m.Run()
+	_ = adminExec(ctx, admin, dropSQL(ctx, admin, name))
+	os.Exit(code)
+}

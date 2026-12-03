@@ -7,7 +7,7 @@ postgres:
   tmpfs: ["/var/lib/postgresql/data"]
   notes:
     - "Run ANALYZE after seeding when autovacuum is off."
-    - "PostgreSQL 18: template cloning with file_copy_method=clone on XFS."
+    - "Template databases for tests: see pit garage pg-template."
 mysql:
   image: mysql
   args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
