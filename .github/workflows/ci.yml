@@ -84,6 +84,100 @@ jobs:
           "$pit" undercut --revert
           echo "second revert ok"
 
+  build-linux:
+    # Static pit binaries for the Alpine job.
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: CGO_ENABLED=0 go build -o pit ./cmd/pit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pit-linux-${{ matrix.arch }}
+          path: pit
+
+  alpine-container:
+    # pit in a container job on Alpine (musl). The runner runs JavaScript
+    # actions in an Alpine container on x64 only. On arm64 the runner stops
+    # at the first "uses" step. The job alpine-docker covers arm64.
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    container: alpine:3.22
+    steps:
+      - name: Install the tools
+        run: apk add --no-cache python3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-linux-amd64
+          path: bin
+      - name: Show the runner variables
+        run: env | grep -E '^(RUNNER_ENVIRONMENT|GITHUB_ACTIONS)=' || true
+      - name: Check pit with the eval flow
+        run: |
+          chmod +x bin/pit
+          sh scripts/alpine-check.sh "$PWD/bin/pit"
+      # The GITHUB_ENV flow: pit writes LD_PRELOAD to GITHUB_ENV. The next
+      # step gets the variables.
+      - name: Undercut in count mode
+        env:
+          PIT_RUNNER_EPHEMERAL: "1"
+        run: bin/pit undercut --nosync count
+      - name: Call fsync
+        run: |
+          test -n "$LD_PRELOAD"
+          python3 -c "
+          import os
+          f = open('/tmp/env.dat', 'w')
+          for i in range(50):
+              f.write('x'); f.flush(); os.fsync(f.fileno())
+          "
+      - name: Check the count
+        run: |
+          env -u GITHUB_STEP_SUMMARY bin/pit summary | tee summary.md
+          grep -q '^| python3 | 50 |' summary.md
+
+  alpine-docker:
+    # pit in alpine:3.22 started with docker run on the host runner. This
+    # covers arm64, where a container job cannot run JavaScript actions.
+    needs: build-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-linux-${{ matrix.arch }}
+          path: bin
+      - name: Check pit in alpine:3.22
+        run: |
+          chmod +x bin/pit
+          docker run --rm -v "$PWD:/w:ro" alpine:3.22 sh -c \
+            'apk add --no-cache python3 >/dev/null && sh /w/scripts/alpine-check.sh /w/bin/pit'
+
   build:
     timeout-minutes: 15
     strategy:
