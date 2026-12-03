@@ -7,6 +7,15 @@
 | Name | Type | Stability | Description |
 | --- | --- | --- | --- |
 | `pitcrew.doctor.check` | string | development | Name of the diagnostic check. |
+| `pitcrew.laps.baseline.count` | int | development | Count of baseline runs that have a value for the step. |
+| `pitcrew.laps.baseline.p50` | double | development | Median duration of the step in the baseline runs, in seconds. |
+| `pitcrew.laps.baseline.p95` | double | development | 95th percentile duration of the step in the baseline runs, in seconds. |
+| `pitcrew.laps.ratio` | double | development | Recent duration divided by the baseline duration. |
+| `pitcrew.laps.recent.count` | int | development | Count of recent runs that have a value for the step. |
+| `pitcrew.laps.recent.duration` | double | development | Duration of the step in the recent runs, in seconds. |
+| `pitcrew.laps.stat` | enum (`p50`, `p95`) | development | Statistic that pit laps used for the comparison. |
+| `pitcrew.laps.step` | string | development | Label of the step that pit laps compared. |
+| `pitcrew.laps.verdict` | enum (`ok`, `regression`, `improvement`, `few_runs`, `no_recent`) | development | Verdict of pit laps for one step. |
 | `pitcrew.nosync.kind` | enum (`fsync`, `fdatasync`, `sync`, `syncfs`, `msync`, `sync_file_range`, `open_sync`) | development | Intercepted sync call kind. |
 | `pitcrew.nosync.mode` | string | development | Operating mode of libnosync. |
 | `pitcrew.nosync.open_sync_files` | int | development | Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown. |
@@ -45,6 +54,7 @@
 | Name | Stability | Description |
 | --- | --- | --- |
 | `pitcrew.doctor.finding` | development | Records a finding from a telemetry doctor check. |
+| `pitcrew.laps.verdict` | development | Records a regression or an improvement that pit laps found for one step. |
 | `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
 | `pitcrew.sectors.error` | development | Records that the command of a step did not start. The body holds a short reason. |
 | `pitcrew.telemetry.error` | development | Records that the telemetry command failed. The body holds a short reason. |
