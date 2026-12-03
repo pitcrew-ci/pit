@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -14,7 +15,10 @@ var version = "dev"
 func main() {
 	cmd := cli.NewRoot(version)
 	if err := cmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		var ee *cli.ExitError
+		if !errors.As(err, &ee) || !ee.Silent {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(cli.ExitCode(err))
 	}
 }
