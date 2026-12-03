@@ -9,6 +9,6 @@ var pinnedSums = map[string]string{
 	"libnosync/v0.1.1/libnosync-glibc-x86_64.so":  "2814d035ebff66f0991f9f07a5f7707ae8ce5689e198185f2430d5a2ceb8b2cc",
 	"libnosync/v0.1.1/libnosync-musl-aarch64.so":  "9580c24497b508f26084bc9fbe9e7abf15aeab2d1bf2bfa017cb103ce2085f60",
 	"libnosync/v0.1.1/libnosync-musl-x86_64.so":   "820ecc91c82d85dc9d7d9f5a478cf60d59bebebb69ea9cba58c5d98e51c7d72f",
-	"runner-probe/v0.1.1/compare.py":              "ad0295aebc6e0f707df7c58b4174797c9268f8bd1f8a753af6fc9e9d71ee63bf",
-	"runner-probe/v0.1.1/probe.sh":                "69227bdeb7ef2b467f9ce76b3fae49fb4cc76f563247d648a696f990db1d38fa",
+	"runner-probe/v0.2.0/compare.py":              "ad0295aebc6e0f707df7c58b4174797c9268f8bd1f8a753af6fc9e9d71ee63bf",
+	"runner-probe/v0.2.0/probe.sh":                "d8d84fcedd31277fd5a18f19ecd62d420b6d14c1e1d1b6a01cb4e5bfbf4e1e3d",
 }

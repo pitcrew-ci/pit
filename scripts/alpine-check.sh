@@ -78,8 +78,6 @@ check_mode skip ok
 
 echo "== telemetry without bash"
 # pit runs the probe with /bin/sh (busybox ash). Bash is not needed.
-# TODO: after the pin bump to a POSIX sh probe (runner-probe v0.2.0 or later),
-# remove the "old probe" branch below. The strict run must pass then.
 if command -v bash > /dev/null 2>&1; then
   fail "the image has bash: this check needs an image without bash"
 fi
@@ -89,11 +87,5 @@ echo "$out"
 case "$out" in
   *"needs bash"* | *"apk add bash"*) fail "telemetry without bash: pit still asks for bash" ;;
 esac
-if [ "$rc" -ne 0 ]; then
-  case "$out" in
-    # A probe tag before the POSIX sh port holds bash code. ash cannot parse it.
-    *"probe.sh: line "*"syntax error"*) echo "SKIP: the pinned probe is the bash version (pin bump pending)" ;;
-    *) fail "telemetry without bash failed" ;;
-  esac
-fi
+[ "$rc" -eq 0 ] || fail "telemetry without bash failed"
 echo "alpine checks passed"
