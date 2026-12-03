@@ -4,6 +4,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,5 +122,80 @@ func TestRunFindsJSON(t *testing.T) {
 	p, err := Run(context.Background(), ci.Context{}, script, nil)
 	if err != nil || !strings.HasSuffix(p, "runner-probe-x.json") {
 		t.Fatalf("%q %v", p, err)
+	}
+}
+
+const rawProbe = `{"schema":"pitcrew.runner-probe/v1","probe_version":1,
+"meta":{"schema":"pitcrew.runner-probe/v1","label":"pit","platform":"local","runner_name":"hostbox-42"},
+"os":{"hostname":"hostbox-42","pretty_name":"Ubuntu 24.04 LTS"},
+"cpu":{"model":"Example CPU at /home/alice/cpu","nproc":4},
+"runner":{"user":"alice","home":"/home/alice","work_dir":"/home/alice/work"},
+"env":{"allowed_values":{"HOME":"/home/alice","USER":"alice"}},
+"toolcache":{"dir":"/home/alice/hostedtoolcache"},
+"probe":{"total_ms":1,"redactions":0}}`
+
+func TestRunStoresOnlySanitizedProbe(t *testing.T) {
+	results := t.TempDir()
+	t.Setenv("PIT_DIR", results)
+	t.Setenv("GITHUB_STEP_SUMMARY", filepath.Join(t.TempDir(), "summary.md"))
+	script := filepath.Join(t.TempDir(), "probe.sh")
+	// The fake probe writes a JSON file and a Markdown file like the real
+	// probe. It records the value of GITHUB_STEP_SUMMARY that it sees.
+	body := "#!/bin/bash\nout=\"$2\"\ncat > \"$out/runner-probe-pit.json\" <<'EOT'\n" + rawProbe + "\nEOT\n" +
+		"echo \"hostbox-42 alice /home/alice\" > \"$out/runner-probe-pit.md\"\n" +
+		"echo \"summary=[$GITHUB_STEP_SUMMARY]\" > \"$out/seen.txt\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Run(context.Background(), ci.Context{}, script, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(p, results) {
+		t.Fatalf("%q is outside the results folder", p)
+	}
+	// Every file below the results folder must be free of private values.
+	n := 0
+	err = filepath.WalkDir(results, func(path string, d os.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return werr
+		}
+		n++
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		for _, bad := range []string{"hostbox", "alice", "/home/", "hostedtoolcache"} {
+			if strings.Contains(string(b)+path, bad) {
+				t.Errorf("%q is in %s", bad, path)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("want 1 file in the results folder, got %d", n)
+	}
+	data, _ := os.ReadFile(p)
+	for _, keep := range []string{"Ubuntu 24.04 LTS", "Example CPU", `"nproc":4`} {
+		if !strings.Contains(string(data), keep) {
+			t.Fatalf("%q was lost: %s", keep, data)
+		}
+	}
+	if _, err := Convert(data, otlpout.NewResource(ci.Context{}, "test")); err != nil {
+		t.Fatalf("the stored file does not convert: %v", err)
+	}
+}
+
+func TestSanitizeIsIdempotent(t *testing.T) {
+	m, _ := ParseProbe([]byte(privateProbe))
+	once := Sanitize(m)
+	twice := Sanitize(once)
+	a, _ := json.Marshal(once)
+	b, _ := json.Marshal(twice)
+	if string(a) != string(b) {
+		t.Fatalf("not idempotent:\n%s\n%s", a, b)
 	}
 }

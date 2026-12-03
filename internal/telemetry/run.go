@@ -4,6 +4,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,35 +15,60 @@ import (
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
-// Run runs bash probe.sh and returns the path of the JSON file that it wrote.
+// Run runs bash probe.sh and returns the path of the sanitized JSON file.
+// The probe writes its raw output to a private temporary folder. Run passes
+// the raw JSON through Sanitize and writes only the result to the results
+// folder. The raw file and the raw summary never enter the results folder.
 func Run(ctx context.Context, c ci.Context, probePath string, args []string) (string, error) {
 	dir := filepath.Join(ci.ResultsDir(c, os.Getenv), "probe")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
-	before := listJSON(dir)
+	raw, err := os.MkdirTemp("", "pit-probe-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(raw)
 	platform := os.Getenv("RUNNER_ENVIRONMENT")
 	if platform == "" {
 		platform = "local"
 	}
-	full := append([]string{probePath, "--out", dir, "--label", "pit", "--platform", platform}, args...)
+	full := append([]string{probePath, "--out", raw, "--label", "pit", "--platform", platform}, args...)
 	cmd := exec.CommandContext(ctx, "bash", full...)
+	// The probe must not write its raw summary to the job summary or its
+	// raw paths to the step outputs.
+	cmd.Env = append(os.Environ(), "GITHUB_STEP_SUMMARY=", "GITHUB_OUTPUT=")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("probe failed: %w", err)
 	}
-	after := listJSON(dir)
-	var fresh []string
-	for p, m := range after {
-		if old, ok := before[p]; !ok || !old.Equal(m) {
-			fresh = append(fresh, p)
-		}
+	found := listJSON(raw)
+	if len(found) == 0 {
+		return "", fmt.Errorf("probe wrote no JSON file")
 	}
-	if len(fresh) == 0 {
-		return "", fmt.Errorf("probe wrote no JSON file in %s", dir)
+	var names []string
+	for p := range found {
+		names = append(names, p)
 	}
-	sort.Strings(fresh)
-	return fresh[len(fresh)-1], nil
+	sort.Strings(names)
+	src := names[len(names)-1]
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", err
+	}
+	probe, err := ParseProbe(data)
+	if err != nil {
+		return "", fmt.Errorf("probe JSON: %w", err)
+	}
+	clean, err := json.Marshal(Sanitize(probe))
+	if err != nil {
+		return "", err
+	}
+	dst := filepath.Join(dir, filepath.Base(src))
+	if err := os.WriteFile(dst, append(clean, '\n'), 0o640); err != nil {
+		return "", err
+	}
+	return dst, nil
 }
 
 func listJSON(dir string) map[string]time.Time {
