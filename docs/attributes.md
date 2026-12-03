@@ -12,6 +12,15 @@
 | `pitcrew.nosync.open_sync_files` | int | development | Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown. |
 | `pitcrew.nosync.saving_max` | double | development | Upper bound, in seconds, of the time that skip mode saves. It is the measured time of the counted sync calls. It leaves out the write time of files that are open with O_SYNC or O_DSYNC; see pitcrew.nosync.open_sync_files. |
 | `pitcrew.probe.schema` | string | development | Schema version reported by the pitcrew probe. |
+| `pitcrew.sectors.cpu.mode` | enum (`user`, `system`, `iowait`, `idle`, `steal`) | development | CPU time mode. |
+| `pitcrew.sectors.disk.direction` | enum (`read`, `write`) | development | Direction of disk transfer. |
+| `pitcrew.sectors.exit_code` | int | development | Exit code of the command of the step. |
+| `pitcrew.sectors.phase` | string | development | Name of a phase inside a step. |
+| `pitcrew.sectors.psi.kind` | enum (`some`, `full`) | development | Kind of pressure stall. |
+| `pitcrew.sectors.resource` | enum (`cpu`, `memory`, `io`) | development | Resource of a pressure stall counter. |
+| `pitcrew.sectors.sample_count` | int | development | Number of samples that pit sectors kept for the step. |
+| `pitcrew.sectors.sample_interval` | double | development | Last sample period in seconds. |
+| `pitcrew.sectors.step` | string | development | Name of the step that pit sectors ran. |
 | `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
@@ -23,6 +32,13 @@
 | --- | --- | --- | --- | --- |
 | `pitcrew.nosync.calls` | counter | `{call}` | development | Count of sync calls intercepted by libnosync. |
 | `pitcrew.nosync.duration` | counter | `s` | development | Duration of sync calls observed by libnosync. |
+| `pitcrew.sectors.cpu.time` | counter | `s` | development | CPU time of the machine during the step. |
+| `pitcrew.sectors.disk.busy_time` | counter | `s` | development | Time that whole disks were busy during the step. |
+| `pitcrew.sectors.disk.io` | counter | `By` | development | Bytes that whole disks transferred during the step. |
+| `pitcrew.sectors.memory.available` | gauge | `By` | development | Available memory during the step. |
+| `pitcrew.sectors.memory.dirty` | gauge | `By` | development | Dirty page memory during the step. |
+| `pitcrew.sectors.memory.writeback` | gauge | `By` | development | Memory under writeback during the step. |
+| `pitcrew.sectors.psi.stall_time` | counter | `s` | development | Pressure stall time of the machine during the step. |
 
 ## Events
 

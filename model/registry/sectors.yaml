@@ -1,0 +1,190 @@
+# SPDX-License-Identifier: Apache-2.0
+
+groups:
+  - id: registry.pitcrew.sectors
+    type: attribute_group
+    display_name: Pitcrew Sectors Attributes
+    brief: Attributes for pit sectors steps, phases and samples.
+    attributes:
+      - id: pitcrew.sectors.step
+        type: string
+        stability: development
+        brief: Name of the step that pit sectors ran.
+        examples: ["test"]
+      - id: pitcrew.sectors.phase
+        type: string
+        stability: development
+        brief: Name of a phase inside a step.
+        examples: ["build"]
+      - id: pitcrew.sectors.exit_code
+        type: int
+        stability: development
+        brief: Exit code of the command of the step.
+        examples: [0, 1]
+      - id: pitcrew.sectors.sample_count
+        type: int
+        stability: development
+        brief: Number of samples that pit sectors kept for the step.
+        examples: [12]
+      - id: pitcrew.sectors.sample_interval
+        type: double
+        stability: development
+        brief: Last sample period in seconds.
+        examples: [1.0]
+      - id: pitcrew.sectors.cpu.mode
+        type:
+          members:
+            - id: user
+              value: user
+              brief: CPU time mode user.
+              stability: development
+            - id: system
+              value: system
+              brief: CPU time mode system.
+              stability: development
+            - id: iowait
+              value: iowait
+              brief: CPU time mode iowait.
+              stability: development
+            - id: idle
+              value: idle
+              brief: CPU time mode idle.
+              stability: development
+            - id: steal
+              value: steal
+              brief: CPU time mode steal.
+              stability: development
+        stability: development
+        brief: CPU time mode.
+        examples: ["user"]
+      - id: pitcrew.sectors.resource
+        type:
+          members:
+            - id: cpu
+              value: cpu
+              brief: Resource of a pressure stall counter cpu.
+              stability: development
+            - id: memory
+              value: memory
+              brief: Resource of a pressure stall counter memory.
+              stability: development
+            - id: io
+              value: io
+              brief: Resource of a pressure stall counter io.
+              stability: development
+        stability: development
+        brief: Resource of a pressure stall counter.
+        examples: ["io"]
+      - id: pitcrew.sectors.psi.kind
+        type:
+          members:
+            - id: some
+              value: some
+              brief: Kind of pressure stall some.
+              stability: development
+            - id: full
+              value: full
+              brief: Kind of pressure stall full.
+              stability: development
+        stability: development
+        brief: Kind of pressure stall.
+        examples: ["some"]
+      - id: pitcrew.sectors.disk.direction
+        type:
+          members:
+            - id: read
+              value: read
+              brief: Direction of disk transfer read.
+              stability: development
+            - id: write
+              value: write
+              brief: Direction of disk transfer write.
+              stability: development
+        stability: development
+        brief: Direction of disk transfer.
+        examples: ["read"]
+
+  - id: metric.pitcrew.sectors.cpu.time
+    type: metric
+    metric_name: pitcrew.sectors.cpu.time
+    stability: development
+    brief: CPU time of the machine during the step.
+    instrument: counter
+    unit: s
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
+      - ref: pitcrew.sectors.cpu.mode
+        requirement_level: required
+
+  - id: metric.pitcrew.sectors.psi.stall_time
+    type: metric
+    metric_name: pitcrew.sectors.psi.stall_time
+    stability: development
+    brief: Pressure stall time of the machine during the step.
+    instrument: counter
+    unit: s
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
+      - ref: pitcrew.sectors.resource
+        requirement_level: required
+      - ref: pitcrew.sectors.psi.kind
+        requirement_level: required
+
+  - id: metric.pitcrew.sectors.disk.io
+    type: metric
+    metric_name: pitcrew.sectors.disk.io
+    stability: development
+    brief: Bytes that whole disks transferred during the step.
+    instrument: counter
+    unit: By
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
+      - ref: pitcrew.sectors.disk.direction
+        requirement_level: required
+
+  - id: metric.pitcrew.sectors.disk.busy_time
+    type: metric
+    metric_name: pitcrew.sectors.disk.busy_time
+    stability: development
+    brief: Time that whole disks were busy during the step.
+    instrument: counter
+    unit: s
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
+
+  - id: metric.pitcrew.sectors.memory.available
+    type: metric
+    metric_name: pitcrew.sectors.memory.available
+    stability: development
+    brief: Available memory during the step.
+    instrument: gauge
+    unit: By
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
+
+  - id: metric.pitcrew.sectors.memory.dirty
+    type: metric
+    metric_name: pitcrew.sectors.memory.dirty
+    stability: development
+    brief: Dirty page memory during the step.
+    instrument: gauge
+    unit: By
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
+
+  - id: metric.pitcrew.sectors.memory.writeback
+    type: metric
+    metric_name: pitcrew.sectors.memory.writeback
+    stability: development
+    brief: Memory under writeback during the step.
+    instrument: gauge
+    unit: By
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
