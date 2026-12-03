@@ -34,6 +34,7 @@
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
 | `pitcrew.undercut.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of an undercut action. |
+| `pitcrew.undercut.run` | string | development | Identifier of one pit undercut call outside GitHub Actions. All records of one call have the same value. pit summary shows only the latest value. |
 
 ## Metrics
 

@@ -21,7 +21,7 @@ import (
 // convertNosync turns the nosync records into metrics in the results file.
 // It removes each converted .rec file, so a second call adds nothing.
 func convertNosync(c ci.Context, version string, getenv func(string) string) error {
-	dir := filepath.Join(ci.ResultsDir(c, getenv), "nosync")
+	dir := ci.NosyncDir(c, getenv)
 	recs, _, err := nosyncrec.ParseDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

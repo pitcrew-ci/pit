@@ -3,6 +3,7 @@
 package ci
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -163,5 +164,26 @@ func TestPersistent(t *testing.T) {
 		if got := c.Persistent(); got != tc.want {
 			t.Errorf("%s: Persistent() = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestAbsPath(t *testing.T) {
+	cwd, _ := os.Getwd()
+	home := t.TempDir()
+	cases := []struct{ name, in, home, want string }{
+		{"empty", "", home, ""},
+		{"tilde", "~", home, home},
+		{"tilde slash", "~/a/b", home, filepath.Join(home, "a", "b")},
+		{"user form", "~bob/x", home, "~bob/x"},
+		{"absolute", "/x/y", home, "/x/y"},
+		{"relative", "a/b", home, filepath.Join(cwd, "a", "b")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := AbsPath(c.in, envMap(map[string]string{"HOME": c.home}))
+			if got != c.want {
+				t.Fatalf("AbsPath(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
 	}
 }

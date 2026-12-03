@@ -17,6 +17,7 @@ import (
 	"github.com/pitcrew-ci/pit/internal/telemetry"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 )
 
 func s(k, v string) *commonpb.KeyValue {
@@ -177,5 +178,63 @@ func TestMarkdownVerdictSumsTheAdviceOnce(t *testing.T) {
 func TestMarkdownNoVerdictWithoutCountData(t *testing.T) {
 	if md := Markdown(fixtureBatches(t)); strings.Contains(md, "fsync skip saves") {
 		t.Fatalf("unexpected verdict:\n%s", md)
+	}
+}
+
+func runBatch(run string, ts uint64, action string) otlpout.Batch {
+	attrs := []*commonpb.KeyValue{
+		{Key: semconv.PitcrewUndercutAction, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: action}}},
+		{Key: semconv.PitcrewUndercutResult, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "applied"}}},
+	}
+	if run != "" {
+		attrs = append(attrs, &commonpb.KeyValue{Key: semconv.PitcrewUndercutRun, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: run}}})
+	}
+	return otlpout.Batch{Logs: []*logspb.LogRecord{{
+		TimeUnixNano: ts, EventName: semconv.PitcrewUndercutEvent, Attributes: attrs,
+		Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: action}},
+	}}}
+}
+
+func TestMarkdownLatestUndercutRunOnly(t *testing.T) {
+	bs := []otlpout.Batch{runBatch("100", 100, "nosync"), runBatch("200", 200, "tmpfs"), runBatch("200", 200, "hygiene")}
+	md := Markdown(bs)
+	if strings.Contains(md, "| nosync |") || !strings.Contains(md, "| tmpfs |") || !strings.Contains(md, "| hygiene |") {
+		t.Fatal(md)
+	}
+}
+
+func TestMarkdownKeepsRowsWithoutRunID(t *testing.T) {
+	bs := []otlpout.Batch{runBatch("", 100, "nosync"), runBatch("", 200, "nosync")}
+	if n := strings.Count(Markdown(bs), "| nosync |"); n != 2 {
+		t.Fatalf("want 2 rows, got %d", n)
+	}
+}
+
+func TestMarkdownCutoffDropsOlderSyncData(t *testing.T) {
+	point := func(ts uint64, v int64) *metricspb.NumberDataPoint {
+		return &metricspb.NumberDataPoint{TimeUnixNano: ts, Value: &metricspb.NumberDataPoint_AsInt{AsInt: v},
+			Attributes: []*commonpb.KeyValue{s("process.executable.name", "git")}}
+	}
+	metric := func(ts uint64, v int64) otlpout.Batch {
+		return otlpout.Batch{Metrics: []*metricspb.Metric{{Name: semconv.PitcrewNosyncCalls,
+			Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{DataPoints: []*metricspb.NumberDataPoint{point(ts, v)}}}}}}
+	}
+	verdict := func(ts uint64, sec float64) otlpout.Batch {
+		return otlpout.Batch{Logs: []*logspb.LogRecord{{TimeUnixNano: ts, EventName: semconv.PitcrewNosyncVerdict,
+			Attributes: []*commonpb.KeyValue{{Key: semconv.PitcrewNosyncSavingMax, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: sec}}}}}}}
+	}
+	bs := []otlpout.Batch{metric(50, 100), verdict(60, 9), runBatch("200", 200, "nosync"), metric(250, 3), verdict(260, 2)}
+	md := Markdown(bs)
+	if !strings.Contains(md, "| git | 3 |") || !strings.Contains(md, "saves at most 2.00 s") {
+		t.Fatal(md)
+	}
+}
+
+func TestMarkdownRevertRunDoesNotHideApply(t *testing.T) {
+	// A revert record has no run id, so the apply run stays the latest run.
+	bs := []otlpout.Batch{runBatch("100", 100, "nosync"), runBatch("", 200, "revert")}
+	md := Markdown(bs)
+	if !strings.Contains(md, "| nosync |") || !strings.Contains(md, "| revert |") {
+		t.Fatal(md)
 	}
 }
