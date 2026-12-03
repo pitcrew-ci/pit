@@ -1,0 +1,8 @@
+on: push
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: o/a@v1 # pit-ignore: PIT005
+      - uses: o/b@v1
+      - run: echo a # pit-ignore: PIT005 the vendor has no SHA

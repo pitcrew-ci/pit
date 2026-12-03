@@ -7,10 +7,15 @@ import (
 	"strings"
 )
 
-var ignoreRe = regexp.MustCompile(`(?:^|\s)#\s*pit-ignore:\s*([A-Za-z0-9, \t]+)`)
+var (
+	ignoreRe  = regexp.MustCompile(`(?i)(?:^|\s)#\s*pit-ignore:\s*(PIT\d{3}(?:\s*,\s*PIT\d{3})*)`)
+	ownLineRe = regexp.MustCompile(`^\s*#`)
+)
 
-// parseIgnores finds the comments "# pit-ignore: ID[, ID]" in the source.
-// A comment on line N covers the lines N and N+1. The map key is N.
+// parseIgnores finds the comments "# pit-ignore: ID[, ID]" in the source. The
+// result maps a line to the rule IDs that are off for it. A comment alone on
+// its line covers that line and the next line. A comment after other text
+// covers its own line only.
 func parseIgnores(src []byte) map[int][]string {
 	out := map[int][]string{}
 	for i, line := range strings.Split(string(src), "\n") {
@@ -18,9 +23,14 @@ func parseIgnores(src []byte) map[int][]string {
 		if m == nil {
 			continue
 		}
+		lines := []int{i + 1}
+		if ownLineRe.MatchString(line) {
+			lines = append(lines, i+2)
+		}
 		for _, id := range strings.Split(m[1], ",") {
-			if id = strings.ToUpper(strings.TrimSpace(id)); id != "" {
-				out[i+1] = append(out[i+1], id)
+			id = strings.ToUpper(strings.TrimSpace(id))
+			for _, l := range lines {
+				out[l] = append(out[l], id)
 			}
 		}
 	}
@@ -44,7 +54,7 @@ func Suppress(ws []Workflow, fs []Finding) []Finding {
 	var out []Finding
 	for _, f := range fs {
 		ig := byPath[f.Path]
-		if has(ig, f.Pos.Line, f.RuleID) || has(ig, f.Pos.Line-1, f.RuleID) {
+		if has(ig, f.Pos.Line, f.RuleID) {
 			continue
 		}
 		out = append(out, f)

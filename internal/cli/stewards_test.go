@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pitcrew-ci/pit/internal/ci"
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 )
 
@@ -48,6 +49,7 @@ func TestLintExitCodes(t *testing.T) {
 		{"missing path", []string{fx("nope")}, 2},
 		{"bad fail-on", []string{fx("clean"), "--fail-on", "high"}, 2},
 		{"unknown rule", []string{fx("clean"), "--disable", "PIT999"}, 2},
+		{"disable parse error", []string{fx("clean"), "--disable", "PIT000"}, 2},
 		{"sarif to stdout", []string{fx("clean"), "--sarif", "-"}, 2},
 		{"bad flag", []string{fx("clean"), "--nope"}, 2},
 		{"disable the error", []string{fx("err"), "--disable", "PIT004"}, 0},
@@ -165,5 +167,27 @@ func TestLintRecords(t *testing.T) {
 	bs, _, err := otlpout.ReadFile(filepath.Join(dir, "results.otlp.jsonl"))
 	if err != nil || len(bs) != 1 || len(bs[0].Logs) != 1 || bs[0].Logs[0].EventName != "pitcrew.stewards.finding" {
 		t.Fatalf("records: %v %+v", err, bs)
+	}
+}
+
+func TestLintSARIFNoWorkflows(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "out.sarif")
+	if _, code := lint(t, fx("nowf"), "--sarif", file, "--no-record"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	data, err := os.ReadFile(file)
+	var doc map[string]any
+	if err != nil || json.Unmarshal(data, &doc) != nil || doc["version"] != "2.1.0" {
+		t.Fatalf("sarif: %v", err)
+	}
+}
+
+func TestTrustedOwnerFromRepository(t *testing.T) {
+	got := trustedOwners([]string{"a"}, ci.Context{Repository: "acme/tool"})
+	if len(got) != 2 || got[1] != "acme" {
+		t.Fatalf("got %v", got)
+	}
+	if got := trustedOwners(nil, ci.Context{}); len(got) != 0 {
+		t.Fatalf("got %v", got)
 	}
 }

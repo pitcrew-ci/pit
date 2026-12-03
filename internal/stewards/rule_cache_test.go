@@ -149,3 +149,16 @@ func TestSharedCacheMainPushNotRelease(t *testing.T) {
 		t.Fatalf("%+v", fs)
 	}
 }
+
+func TestSharedCachePRTargetRefNameIsNotScope(t *testing.T) {
+	fs := cacheFindings(t, "prt-refname.yml", "rel-refname.yml")
+	if len(fs) != 1 {
+		t.Fatalf("%+v", fs)
+	}
+	if _, scoped := normalizeKeyIn("a-${{ github.ref }}", true); scoped {
+		t.Error("github.ref must not scope a pull_request_target key")
+	}
+	if _, scoped := normalizeKeyIn("a-${{ github.head_ref }}", true); !scoped {
+		t.Error("github.head_ref must scope a pull_request_target key")
+	}
+}

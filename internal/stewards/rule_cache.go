@@ -21,24 +21,37 @@ type CacheUse struct {
 	Write    bool
 	Read     bool
 	Scoped   bool
-	Path     string
-	Job      string
-	Pos      Pos
+	// ScopedStrict is Scoped with the words of a pull_request_target run only.
+	ScopedStrict bool
+	Path         string
+	Job          string
+	Pos          Pos
 }
 
 var (
 	exprRe     = regexp.MustCompile(`\$\{\{.*?\}\}`)
 	scopeWords = []string{"github.event_name", "github.ref", "github.ref_name", "github.head_ref", "github.event.pull_request.number"}
-	buildxRe   = regexp.MustCompile(`\bdocker\s+buildx\s+build\b`)
-	cacheArgRe = regexp.MustCompile(`--cache-(to|from)(?:=|\s+)(\S+)`)
+	// In a pull_request_target run, github.ref and github.ref_name are the
+	// base branch. They do not separate a pull request from a release.
+	prTargetScopeWords = []string{"github.event_name", "github.head_ref", "github.event.pull_request.number"}
+	buildxRe           = regexp.MustCompile(`\bdocker\s+buildx\s+build\b`)
+	cacheArgRe         = regexp.MustCompile(`--cache-(to|from)(?:=|\s+)(\S+)`)
 )
 
 // normalizeKey replaces each ${{ ... }} expression by "*". It reports
 // whether an expression names the event or the ref. Such a key does not
 // cross from a pull request to a release.
-func normalizeKey(s string) (identity string, scoped bool) {
+func normalizeKey(s string) (identity string, scoped bool) { return normalizeKeyIn(s, false) }
+
+// normalizeKeyIn is normalizeKey for a workflow that has, or has not, the
+// trigger pull_request_target.
+func normalizeKeyIn(s string, prTarget bool) (identity string, scoped bool) {
+	words := scopeWords
+	if prTarget {
+		words = prTargetScopeWords
+	}
 	for _, e := range exprRe.FindAllString(s, -1) {
-		for _, w := range scopeWords {
+		for _, w := range words {
 			if strings.Contains(e, w) {
 				scoped = true
 			}
@@ -94,11 +107,12 @@ func cacheUses(w Workflow) []CacheUse {
 	var out []CacheUse
 	for _, j := range w.Jobs {
 		add := func(raw, kind string, write, read bool, p Pos) {
-			id, scoped := normalizeKey(raw)
+			id, scoped := normalizeKeyIn(raw, w.has("pull_request_target"))
+			_, strict := normalizeKeyIn(raw, true)
 			if id == "" {
 				return
 			}
-			out = append(out, CacheUse{Identity: id, Kind: kind, Write: write, Read: read, Scoped: scoped, Path: w.Path, Job: j.ID, Pos: p})
+			out = append(out, CacheUse{Identity: id, Kind: kind, Write: write, Read: read, Scoped: scoped, ScopedStrict: strict, Path: w.Path, Job: j.ID, Pos: p})
 		}
 		buildx := func(entries string, write bool, p Pos) {
 			for _, e := range strings.FieldsFunc(entries, func(r rune) bool { return r == '\n' }) {
@@ -156,8 +170,14 @@ type cacheReader struct {
 	uses []CacheUse
 }
 
-func (r cacheReader) reads(u CacheUse) bool {
+// reads tells if the workflow reads the cache of the write u. When the write
+// is in a pull_request_target run, github.ref is the base branch, so only the
+// strict scope words protect the reader.
+func (r cacheReader) reads(u CacheUse, prTarget bool) bool {
 	for _, ru := range r.uses {
+		if prTarget && ru.ScopedStrict || !prTarget && ru.Scoped {
+			continue
+		}
 		if ru.Kind == u.Kind && ru.Identity == u.Identity {
 			return true
 		}
@@ -173,7 +193,7 @@ func checkSharedCache(ws []Workflow, _ Config) []Finding {
 		}
 		var rs []CacheUse
 		for _, u := range cacheUses(w) {
-			if u.Read && !u.Scoped {
+			if u.Read {
 				rs = append(rs, u)
 			}
 		}
@@ -193,7 +213,7 @@ func checkSharedCache(ws []Workflow, _ Config) []Finding {
 				continue // GitHub separates the caches of pull_request runs.
 			}
 			for _, r := range readers {
-				if !r.reads(u) {
+				if !r.reads(u, prTarget) {
 					continue
 				}
 				out = append(out, mk(ruleSharedCache, "", w, u.Job, u.Pos,

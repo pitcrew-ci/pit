@@ -3,7 +3,10 @@
 package stewards
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,8 +35,9 @@ type Workflow struct {
 	OnPos          Pos
 	HasConcurrency bool
 	Jobs           []Job
-	Ignores        map[int][]string // line -> rule IDs
+	Ignores        map[int][]string // line -> rule IDs that are off for it
 	Lines          []string         // source lines, for the finding fingerprint
+	Env            map[string]Str
 }
 
 // Job is one job of a workflow.
@@ -43,6 +47,8 @@ type Job struct {
 	Uses                                 *Str
 	HasTimeout, HasConcurrency, HasSteps bool
 	MatrixCells                          int // 0: no matrix; -1: size unknown
+	RunsOn                               []string
+	Env                                  map[string]Str
 	Container                            *Container
 	Services                             []Container
 	Steps                                []Step
@@ -61,6 +67,7 @@ type Step struct {
 	Uses *Str
 	Run  *Str
 	With map[string]Str
+	Env  map[string]Str
 }
 
 // Find returns the workflow files (*.yml and *.yaml) in dir, sorted. It does
@@ -77,7 +84,7 @@ func Find(root, dir string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range ents {
-		if e.IsDir() {
+		if !e.Type().IsRegular() {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(e.Name()))
@@ -110,14 +117,24 @@ func Load(root string, paths []string) (ws []Workflow, parseFindings []Finding) 
 				Message: msg, Path: rel, Pos: Pos{Line: max(line, 1), Col: 1},
 			})
 		}
-		src, err := os.ReadFile(abs)
+		src, err := readLimited(abs)
+		if errors.Is(err, errTooBig) {
+			bad(1, "The file is larger than 4 MiB.")
+			continue
+		}
 		if err != nil {
 			bad(1, "The file cannot be read.")
 			continue
 		}
+		dec := yaml.NewDecoder(bytes.NewReader(src))
 		var doc yaml.Node
-		if err := yaml.Unmarshal(src, &doc); err != nil {
+		if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 			bad(yamlErrLine(err), "The file is not valid YAML.")
+			continue
+		}
+		var second yaml.Node
+		if err := dec.Decode(&second); !errors.Is(err, io.EOF) {
+			bad(1, "The file has more than one YAML document.")
 			continue
 		}
 		w, ok := buildWorkflow(rel, &doc)
@@ -130,6 +147,37 @@ func Load(root string, paths []string) (ws []Workflow, parseFindings []Finding) 
 		ws = append(ws, w)
 	}
 	return ws, parseFindings
+}
+
+const maxFileSize = 4 << 20
+
+var errTooBig = errors.New("file too big")
+
+// readLimited reads a regular file of at most maxFileSize bytes.
+func readLimited(path string) ([]byte, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	if st.Size() > maxFileSize {
+		return nil, errTooBig
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFileSize {
+		return nil, errTooBig
+	}
+	return data, nil
 }
 
 var errLineRe = regexp.MustCompile(`line (\d+)`)
@@ -209,6 +257,8 @@ func buildWorkflow(path string, doc *yaml.Node) (Workflow, bool) {
 	if k, _ := get(root, "concurrency"); k != nil {
 		w.HasConcurrency = true
 	}
+	_, envN := get(root, "env")
+	w.Env = strMap(envN)
 	for i := 0; i+1 < len(jobs.Content); i += 2 {
 		w.Jobs = append(w.Jobs, buildJob(jobs.Content[i], deref(jobs.Content[i+1])))
 	}
@@ -255,6 +305,10 @@ func buildJob(key, n *yaml.Node) Job {
 		}
 	}
 	j.MatrixCells = matrixCells(n)
+	_, envN := get(n, "env")
+	j.Env = strMap(envN)
+	_, ro := get(n, "runs-on")
+	j.RunsOn = runsOn(ro)
 	return j
 }
 
@@ -295,14 +349,55 @@ func buildStep(n *yaml.Node) Step {
 			s.Run = &x
 		}
 	}
-	if _, v := get(n, "with"); v != nil && v.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(v.Content); i += 2 {
-			if x, ok := str(v.Content[i+1]); ok {
-				s.With[v.Content[i].Value] = x
-			}
+	_, w := get(n, "with")
+	s.With = strMap(w)
+	_, e := get(n, "env")
+	s.Env = strMap(e)
+	return s
+}
+
+// strMap reads the scalar values of a mapping.
+func strMap(n *yaml.Node) map[string]Str {
+	out := map[string]Str{}
+	n = deref(n)
+	if n == nil || n.Kind != yaml.MappingNode {
+		return out
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if x, ok := str(n.Content[i+1]); ok {
+			out[n.Content[i].Value] = x
 		}
 	}
-	return s
+	return out
+}
+
+// runsOn returns the runner labels of a job. A group, or a value that is not
+// a plain text, gives a label that is not a GitHub-hosted label.
+func runsOn(n *yaml.Node) []string {
+	n = deref(n)
+	if n == nil {
+		return nil
+	}
+	switch n.Kind {
+	case yaml.ScalarNode:
+		return []string{n.Value}
+	case yaml.SequenceNode:
+		var out []string
+		for _, c := range n.Content {
+			out = append(out, deref(c).Value)
+		}
+		return out
+	case yaml.MappingNode:
+		var out []string
+		if _, g := get(n, "group"); g != nil {
+			out = append(out, "group:"+g.Value)
+		}
+		if _, l := get(n, "labels"); l != nil {
+			out = append(out, runsOn(l)...)
+		}
+		return out
+	}
+	return nil
 }
 
 // matrixCells counts the jobs that strategy.matrix makes. It returns 0 when

@@ -154,6 +154,9 @@ func runLint(cmd *cobra.Command, version, root string, o lintOpts) error {
 		if !known[id] {
 			return usageErr(fmt.Errorf("--disable: unknown rule ID %q", id))
 		}
+		if id == "PIT000" {
+			return usageErr(fmt.Errorf("--disable: PIT000 cannot be turned off"))
+		}
 		disabled[id] = true
 	}
 	st, err := os.Stat(root)
@@ -169,14 +172,19 @@ func runLint(cmd *cobra.Command, version, root string, o lintOpts) error {
 	}
 	if len(files) == 0 {
 		if o.format == "json" {
-			return writeFindingsJSON(stdout, nil)
+			err = writeFindingsJSON(stdout, nil)
+		} else {
+			_, err = fmt.Fprintln(stdout, "No workflow files.")
 		}
-		_, err := fmt.Fprintln(stdout, "No workflow files.")
-		return err
+		if err != nil {
+			return err
+		}
+		// An upload step needs the file, also when there is nothing to report.
+		return writeSARIF(o.sarif, nil, version)
 	}
 
 	ws, parse := stewards.Load(root, files)
-	fs := stewards.Run(ws, parse, stewards.Config{Public: isPublic(o.public, c), TrustedOwners: o.trusted, Disabled: disabled})
+	fs := stewards.Run(ws, parse, stewards.Config{Public: isPublic(o.public, c), TrustedOwners: trustedOwners(o.trusted, c), Disabled: disabled})
 
 	if o.format == "json" {
 		err = writeFindingsJSON(stdout, fs)
@@ -186,14 +194,8 @@ func runLint(cmd *cobra.Command, version, root string, o lintOpts) error {
 	if err != nil {
 		return err
 	}
-	if o.sarif != "" {
-		data, err := stewards.SARIF(fs, stewards.Rules(), version)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(o.sarif, append(data, '\n'), 0o644); err != nil {
-			return fmt.Errorf("write the SARIF file: %w", err)
-		}
+	if err := writeSARIF(o.sarif, fs, version); err != nil {
+		return err
 	}
 	if !o.noRecord {
 		if err := otlpout.Append(ci.ResultsFile(c, os.Getenv), stewards.Batch(c, version, fs)); err != nil {
@@ -201,6 +203,30 @@ func runLint(cmd *cobra.Command, version, root string, o lintOpts) error {
 		}
 	}
 	return lintExit(fs, o.failOn)
+}
+
+// trustedOwners adds the owner of the linted repository. In GitHub Actions it
+// is the owner part of GITHUB_REPOSITORY. On a laptop, use --trusted-owner.
+func trustedOwners(flags []string, c ci.Context) []string {
+	out := append([]string(nil), flags...)
+	if owner, _, ok := strings.Cut(c.Repository, "/"); ok && owner != "" {
+		out = append(out, owner)
+	}
+	return out
+}
+
+func writeSARIF(file string, fs []stewards.Finding, version string) error {
+	if file == "" {
+		return nil
+	}
+	data, err := stewards.SARIF(fs, stewards.Rules(), version)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write the SARIF file: %w", err)
+	}
+	return nil
 }
 
 func lintExit(fs []stewards.Finding, failOn string) error {

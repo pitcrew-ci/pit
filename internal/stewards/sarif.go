@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -79,6 +80,7 @@ func SARIF(fs []Finding, rules []Rule, version string) ([]byte, error) {
 		srules = append(srules, sr)
 	}
 	results := make([]sarifResult, 0, len(fs))
+	seen := map[string]int{}
 	for _, f := range fs {
 		var r sarifResult
 		r.RuleID, r.RuleIndex, r.Level = f.RuleID, idx[f.RuleID], f.Level
@@ -88,7 +90,16 @@ func SARIF(fs []Finding, rules []Rule, version string) ([]byte, error) {
 		pl.ArtifactLocation.URI = strings.TrimPrefix(strings.ReplaceAll(f.Path, `\`, "/"), "/")
 		pl.Region.StartLine = max(f.Pos.Line, 1)
 		pl.Region.StartColumn = max(f.Pos.Col, 1)
-		r.PartialFingerprints = map[string]string{"pitFinding/v1": Fingerprint(f)}
+		// Equal findings (the same line text in one job) get a count, so code
+		// scanning does not merge them.
+		fp := Fingerprint(f)
+		n := seen[fp]
+		seen[fp]++
+		if n > 0 {
+			f.Source += fmt.Sprintf("\x00%d", n)
+			fp = Fingerprint(f)
+		}
+		r.PartialFingerprints = map[string]string{"pitFinding/v1": fp}
 		results = append(results, r)
 	}
 	doc := map[string]any{

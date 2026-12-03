@@ -28,7 +28,7 @@ func Rules() []Rule {
 			Short: "The file cannot be read or parsed.",
 			Help:  "The file is not valid YAML, or it has no jobs map. The other files are still checked."},
 		rulePrivileged, ruleDockerSocket, ruleSharedCache, rulePRTarget, ruleUnpinned,
-		ruleTimeout, ruleConcurrency, ruleDuplicateRun, rulePathFilter, ruleFullMatrix,
+		ruleTimeout, ruleConcurrency, ruleDuplicateRun, rulePathFilter, ruleFullMatrix, ruleRunArtifact,
 	}
 	sort.Slice(rs, func(i, j int) bool { return rs[i].ID < rs[j].ID })
 	return rs
@@ -49,7 +49,7 @@ func Run(ws []Workflow, parse []Finding, cfg Config) []Finding {
 		}
 		fs = append(fs, r.Check(ws, cfg)...)
 	}
-	fs = Suppress(ws, fs)
+	fs = dedupe(Suppress(ws, fs))
 	fillSource(ws, fs)
 	sortFindings(fs)
 	return fs
@@ -89,6 +89,7 @@ func init() {
 	ruleDuplicateRun.Check = checkDuplicateRun
 	rulePathFilter.Check = checkPathFilter
 	ruleFullMatrix.Check = checkFullMatrix
+	ruleRunArtifact.Check = checkRunArtifact
 }
 
 func fillSource(ws []Workflow, fs []Finding) {
@@ -102,4 +103,23 @@ func fillSource(ws []Workflow, fs []Finding) {
 			fs[i].Source = strings.TrimSpace(l[n-1])
 		}
 	}
+}
+
+// dedupe removes equal findings. An alias in the YAML can make the same
+// finding more than one time.
+func dedupe(fs []Finding) []Finding {
+	type key struct {
+		id, path, msg string
+		pos           Pos
+	}
+	seen := map[key]bool{}
+	var out []Finding
+	for _, f := range fs {
+		k := key{f.RuleID, f.Path, f.Message, f.Pos}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, f)
+		}
+	}
+	return out
 }

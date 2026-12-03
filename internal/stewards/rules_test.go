@@ -3,6 +3,8 @@
 package stewards
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -83,18 +85,54 @@ func TestMessagesStart(t *testing.T) {
 }
 
 func TestPrivilegedLevelByVisibility(t *testing.T) {
-	for _, public := range []bool{true, false} {
-		want := LevelWarning
-		if public {
-			want = LevelError
+	for _, name := range []string{"pit001-bad.yml", "pit002-bad.yml"} {
+		src, err := os.ReadFile(filepath.Join("testdata/rules", name))
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, name := range []string{"pit001-bad.yml", "pit002-bad.yml"} {
-			for _, f := range runFixture(t, "testdata/rules", name, Config{Public: public}) {
-				if f.Level != want {
-					t.Errorf("%s public=%v: level %s", name, public, f.Level)
+		cases := []struct {
+			runsOn string
+			public bool
+			want   string
+		}{
+			{"ubuntu-latest", true, LevelWarning},
+			{"ubuntu-latest", false, LevelWarning},
+			{"self-hosted", true, LevelError},
+			{"self-hosted", false, LevelWarning},
+			{"${{ matrix.os }}", true, LevelError},
+			{"[self-hosted, linux]", true, LevelError},
+		}
+		for _, c := range cases {
+			text := strings.Replace(string(src), "runs-on: ubuntu-latest", "runs-on: "+c.runsOn, 1)
+			id := strings.ToUpper(name[:6])
+			fs := lintText(t, id, text, Config{Public: c.public})
+			if len(fs) == 0 {
+				t.Fatalf("%s: no finding", name)
+			}
+			for _, f := range fs {
+				if f.Level != c.want {
+					t.Errorf("%s runs-on %s public=%v: level %s", name, c.runsOn, c.public, f.Level)
 				}
 			}
 		}
+	}
+}
+
+func TestDindNameMatch(t *testing.T) {
+	mk := func(img string) string {
+		return "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    services:\n      d:\n        image: " + img + "\n    steps:\n      - run: echo a\n"
+	}
+	for img, want := range map[string]int{"docker:27-dind": 1, "docker:dind": 1, "ghcr.io/acme/findinds:1": 0, "alpine:3": 0} {
+		if fs := lintText(t, "PIT001", mk(img), Config{}); len(fs) != want {
+			t.Errorf("%s: %+v", img, fs)
+		}
+	}
+}
+
+func TestPrivilegedShellComment(t *testing.T) {
+	text := "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: |\n          # docker run --privileged is not used\n          echo a\n"
+	if fs := lintText(t, "PIT001", text, Config{}); len(fs) != 0 {
+		t.Fatalf("%+v", fs)
 	}
 }
 
@@ -191,7 +229,7 @@ func TestRunParseFindingsAndDisable(t *testing.T) {
 
 func TestRulesSortedAndComplete(t *testing.T) {
 	rs := Rules()
-	if len(rs) != 11 || rs[0].ID != "PIT000" || rs[0].Check != nil {
+	if len(rs) != 12 || rs[0].ID != "PIT000" || rs[0].Check != nil {
 		t.Fatalf("%d rules", len(rs))
 	}
 	for i, r := range rs {

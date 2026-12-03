@@ -172,3 +172,23 @@ func TestFindSorted(t *testing.T) {
 		t.Fatalf("got %v", base)
 	}
 }
+
+func TestSuppressTrailingCoversOwnLineOnly(t *testing.T) {
+	ws, _ := Load("testdata/load", []string{"ignore2.yml"})
+	got := Suppress(ws, []Finding{
+		{RuleID: "PIT005", Path: "ignore2.yml", Pos: Pos{Line: 6}},
+		{RuleID: "PIT005", Path: "ignore2.yml", Pos: Pos{Line: 7}},
+		{RuleID: "PIT005", Path: "ignore2.yml", Pos: Pos{Line: 8}},
+	})
+	if len(got) != 1 || got[0].Pos.Line != 7 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestSuppressOwnLineCoversNext(t *testing.T) {
+	w := loadOne(t, "ignore.yml")
+	got := Suppress([]Workflow{w}, []Finding{finding("PIT005", 7), finding("PIT005", 8), finding("PIT005", 9)})
+	if len(got) != 1 || got[0].Pos.Line != 9 {
+		t.Fatalf("got %+v", got)
+	}
+}

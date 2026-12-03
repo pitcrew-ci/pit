@@ -140,8 +140,8 @@ error.
 | ID | Name | Level |
 | --- | --- | --- |
 | `PIT000` | `parse-error` | error |
-| `PIT001` | `privileged-container` | error when public, else warning |
-| `PIT002` | `docker-socket` | error when public, else warning |
+| `PIT001` | `privileged-container` | error when public and the runner is not GitHub-hosted, else warning |
+| `PIT002` | `docker-socket` | error when public and the runner is not GitHub-hosted, else warning |
 | `PIT003` | `shared-cache` | warning |
 | `PIT004` | `pr-target-checkout` | error |
 | `PIT005` | `unpinned-action` | warning |
@@ -150,9 +150,11 @@ error.
 | `PIT008` | `duplicate-run` | note |
 | `PIT009` | `missing-path-filter` | note |
 | `PIT010` | `full-matrix` | note |
+| `PIT011` | `workflow-run-artifact` | warning |
 
-Write `# pit-ignore: PIT005` on the line of a finding, or on the line before
-it, to hide that finding. The findings go to the results file as OTLP log
+Write `# pit-ignore: PIT005` after the text on the line of a finding to hide
+it. A comment alone on a line hides the findings of that line and of the next
+line. The findings go to the results file as OTLP log
 records, and `pit summary` shows them in a "Stewards" section.
 
 ### pit version

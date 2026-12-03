@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+var digestRe = regexp.MustCompile(`^sha256:[0-9a-fA-F]{64}$`)
+
 var shaRe = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
 var ruleUnpinned = Rule{
@@ -31,7 +33,7 @@ func checkUnpinned(ws []Workflow, cfg Config) []Finding {
 		case "local":
 			return
 		case "docker":
-			if strings.HasPrefix(ref, "sha256:") {
+			if digestRe.MatchString(ref) {
 				return
 			}
 			out = append(out, mk(ruleUnpinned, "", w, job, u.Pos,
