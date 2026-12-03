@@ -1,0 +1,11 @@
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: docker/build-push-action@v6
+        with:
+          cache-from: type=s3,bucket=b,name=n

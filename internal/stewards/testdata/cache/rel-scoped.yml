@@ -1,0 +1,12 @@
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache
+          key: build-${{ github.event_name }}-${{ hashFiles('go.sum') }}
