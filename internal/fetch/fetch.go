@@ -57,10 +57,24 @@ func Get(ctx context.Context, t Tool, cacheDir string) (string, error) {
 		cacheDir = CacheDir(os.Getenv)
 	}
 
+	destDir := filepath.Join(cacheDir, t.Repo, t.Tag)
+	destPath := filepath.Join(destDir, t.File)
+	sumsPath := filepath.Join(destDir, sumsName)
+
+	// Offline path: the cache holds the SHA256SUMS that verified the file
+	// at download time. When the cached file still matches it, pit needs no network.
+	if stored, err := os.ReadFile(sumsPath); err == nil {
+		if want, ok := lookupChecksum(stored, t.File); ok {
+			if match, err := fileMatchesSum(destPath, want); err == nil && match {
+				return destPath, nil
+			}
+		}
+	}
+
 	client := &http.Client{Timeout: 30 * time.Second}
 	base := releaseBaseURL(t)
 
-	sumsData, err := fetchBytes(ctx, client, base+"SHA256SUMS")
+	sumsData, err := fetchBytes(ctx, client, base+sumsName)
 	if err != nil {
 		return "", fmt.Errorf("download SHA256SUMS: %w", err)
 	}
@@ -70,10 +84,8 @@ func Get(ctx context.Context, t Tool, cacheDir string) (string, error) {
 		return "", fmt.Errorf("file %q not found in SHA256SUMS", t.File)
 	}
 
-	destDir := filepath.Join(cacheDir, t.Repo, t.Tag)
-	destPath := filepath.Join(destDir, t.File)
-
 	if match, err := fileMatchesSum(destPath, wantSum); err == nil && match {
+		storeSums(destDir, sumsPath, sumsData)
 		return destPath, nil
 	} else if err == nil && !match {
 		_ = os.Remove(destPath)
@@ -102,7 +114,26 @@ func Get(ctx context.Context, t Tool, cacheDir string) (string, error) {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
+	storeSums(destDir, sumsPath, sumsData)
 	return destPath, nil
+}
+
+// sumsName is the name of the checksum file in the release and in the cache.
+const sumsName = "SHA256SUMS"
+
+// storeSums saves the SHA256SUMS that verified a file, for later offline runs.
+// It is best effort: a write failure only means that the next run asks the network.
+func storeSums(dir, path string, data []byte) {
+	tmp, err := os.CreateTemp(dir, ".pit-sums-*")
+	if err != nil {
+		return
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Rename(name, path) != nil {
+		_ = os.Remove(name)
+	}
 }
 
 func validateTool(t Tool) error {

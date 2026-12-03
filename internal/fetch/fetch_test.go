@@ -280,3 +280,132 @@ func TestRetryOnNetworkError(t *testing.T) {
 		t.Fatalf("content = %q, want %q", string(data), string(payload))
 	}
 }
+
+// releaseServer serves one file and its SHA256SUMS, and counts the requests.
+func releaseServer(t *testing.T, payload []byte, sumsHits, fileHits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	sums := fmt.Sprintf("%s  libnosync.so\n", sha256Hex(payload))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/SHA256SUMS":
+			sumsHits.Add(1)
+			_, _ = w.Write([]byte(sums))
+		case "/libnosync.so":
+			fileHits.Add(1)
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestCacheHitNeedsNoNetwork(t *testing.T) {
+	payload := []byte("good binary bytes")
+	var sumsHits, fileHits atomic.Int32
+	srv := releaseServer(t, payload, &sumsHits, &fileHits)
+	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	cacheDir := t.TempDir()
+	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync.so"}
+
+	path, err := Get(context.Background(), tool, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sumsHits.Load() != 1 || fileHits.Load() != 1 {
+		t.Fatalf("first run: sums %d, file %d", sumsHits.Load(), fileHits.Load())
+	}
+
+	// The second run must not contact the server at all, also when it is down.
+	srv.Close()
+	t.Setenv("PIT_RELEASE_BASE", "http://127.0.0.1:1")
+	path2, err := Get(context.Background(), tool, cacheDir)
+	if err != nil {
+		t.Fatalf("offline cache hit failed: %v", err)
+	}
+	if path2 != path || sumsHits.Load() != 1 || fileHits.Load() != 1 {
+		t.Fatalf("path %q, sums %d, file %d", path2, sumsHits.Load(), fileHits.Load())
+	}
+}
+
+func TestCacheWithoutStoredSumsFetchesSums(t *testing.T) {
+	// A cache from v0.1.0 holds the file but not SHA256SUMS.
+	payload := []byte("good binary bytes")
+	var sumsHits, fileHits atomic.Int32
+	srv := releaseServer(t, payload, &sumsHits, &fileHits)
+	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	cacheDir := t.TempDir()
+	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync.so"}
+	dir := filepath.Join(cacheDir, tool.Repo, tool.Tag)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, tool.File), payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Get(context.Background(), tool, cacheDir); err != nil {
+		t.Fatal(err)
+	}
+	if sumsHits.Load() != 1 || fileHits.Load() != 0 {
+		t.Fatalf("sums %d, file %d; want 1 and 0", sumsHits.Load(), fileHits.Load())
+	}
+	// Now the sums are stored: the next run is offline.
+	t.Setenv("PIT_RELEASE_BASE", "http://127.0.0.1:1")
+	if _, err := Get(context.Background(), tool, cacheDir); err != nil {
+		t.Fatalf("offline hit after upgrade failed: %v", err)
+	}
+}
+
+func TestStoredSumsDoNotHideACorruptFile(t *testing.T) {
+	payload := []byte("good binary bytes")
+	var sumsHits, fileHits atomic.Int32
+	srv := releaseServer(t, payload, &sumsHits, &fileHits)
+	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	cacheDir := t.TempDir()
+	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync.so"}
+	path, err := Get(context.Background(), tool, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("corrupted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt file and no network: pit must fail, not return the bad file.
+	t.Setenv("PIT_RELEASE_BASE", "http://127.0.0.1:1")
+	if _, err := Get(context.Background(), tool, cacheDir); err == nil {
+		t.Fatal("want an error for a corrupt cached file without network")
+	}
+	// With the network back, pit repairs the file.
+	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	path, err = Get(context.Background(), tool, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != string(payload) {
+		t.Fatalf("content = %q", data)
+	}
+}
+
+func TestBadSumsAreNotStored(t *testing.T) {
+	payload := []byte("good binary bytes")
+	wrong := fmt.Sprintf("%s  libnosync.so\n", sha256Hex([]byte("other")))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/SHA256SUMS" {
+			_, _ = w.Write([]byte(wrong))
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	cacheDir := t.TempDir()
+	tool := Tool{Repo: "libnosync", Tag: LibnosyncTag, File: "libnosync.so"}
+	if _, err := Get(context.Background(), tool, cacheDir); !errors.Is(err, ErrChecksum) {
+		t.Fatalf("err = %v, want ErrChecksum", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, tool.Repo, tool.Tag, sumsName)); err == nil {
+		t.Fatal("SHA256SUMS stored after a mismatch")
+	}
+}
