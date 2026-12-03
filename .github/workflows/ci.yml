@@ -37,6 +37,44 @@ jobs:
           bash scripts/gen-sums.sh
           git diff --exit-code -- internal/fetch/sums.go
 
+  smoke-revert:
+    # A real-runner check of undercut and revert: hygiene masks, a tmpfs, then
+    # revert. It checks the unit state and the mount table after each step.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
+      - name: Undercut, check, revert, check
+        run: |
+          set -euo pipefail
+          pit="$RUNNER_TEMP/pit"
+          dir="$RUNNER_TEMP/smoke-tmpfs/"
+          mkdir -p "$dir"
+          list_masked() { systemctl list-unit-files --state=masked --no-legend | awk '{print $1}' | sort; }
+          list_masked > "$RUNNER_TEMP/masked-before"
+          "$pit" undercut --nosync off --hygiene --tmpfs "${dir}:64m"
+          echo "after undercut:"
+          findmnt -n -o SOURCE,TARGET -T "$dir" | tee /dev/stderr | grep -q '^pit-undercut'
+          masked=$(list_masked | comm -13 "$RUNNER_TEMP/masked-before" - | tr '\n' ' ')
+          echo "masked: $masked"
+          test -n "$masked"
+          "$pit" undercut --revert
+          echo "after revert:"
+          if findmnt -n -o SOURCE -T "$dir" | grep -q '^pit-undercut'; then echo "tmpfs still mounted"; exit 1; fi
+          for u in $masked; do
+            st=$(systemctl is-enabled "$u" 2>/dev/null || true)
+            echo "$u: $st"
+            if [ "$st" = "masked-runtime" ] || [ "$st" = "masked" ]; then echo "$u still masked"; exit 1; fi
+          done
+          "$pit" undercut --revert
+          echo "second revert ok"
+
   build:
     strategy:
       fail-fast: false
