@@ -1,0 +1,3 @@
+{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"pit"}}]},"scopeLogs":[{"scope":{"name":"pit.test"},"logRecords":[{"body":{"stringValue":"first"}}]}],"schemaUrl":"https://opentelemetry.io/schemas/1.45.0"}]}
+{oops
+{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"pit"}}]},"scopeLogs":[{"scope":{"name":"pit.test"},"logRecords":[{"body":{"stringValue":"second"}}]}],"schemaUrl":"https://opentelemetry.io/schemas/1.45.0"}]}
