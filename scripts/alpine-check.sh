@@ -12,6 +12,9 @@ export HOME="$work/home"
 mkdir -p "$HOME"
 # The container ends with the job. Allow the nosync skip mode.
 export PIT_RUNNER_EPHEMERAL=1
+# In GitHub Actions, pit writes the variables to GITHUB_ENV. This script
+# tests the eval flow, which prints export lines. Do not use GITHUB_ENV.
+unset GITHUB_ENV GITHUB_PATH
 
 fail() {
   echo "FAIL: $1" >&2

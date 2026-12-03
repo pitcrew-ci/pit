@@ -99,10 +99,50 @@ jobs:
           name: pit-linux-${{ matrix.arch }}
           path: pit
 
-  alpine:
-    # pit on Alpine (musl): libc detection, the musl library download, the
-    # LD_PRELOAD load, the count records and the skip mode. The container
-    # image has no glibc, so the pit binary comes from a build job.
+  alpine-container:
+    # pit in a container job on Alpine (musl). The runner runs JavaScript
+    # actions in an Alpine container on x64 only. On arm64 the runner stops
+    # at the first "uses" step. The job alpine-docker covers arm64.
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    container: alpine:3.22
+    steps:
+      - name: Install the tools
+        run: apk add --no-cache python3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pit-linux-amd64
+          path: bin
+      - name: Check pit with the eval flow
+        run: |
+          chmod +x bin/pit
+          sh scripts/alpine-check.sh "$PWD/bin/pit"
+      # The GITHUB_ENV flow: pit writes LD_PRELOAD to GITHUB_ENV. The next
+      # step gets the variables.
+      - name: Undercut in count mode
+        env:
+          PIT_RUNNER_EPHEMERAL: "1"
+        run: bin/pit undercut --nosync count
+      - name: Call fsync
+        run: |
+          test -n "$LD_PRELOAD"
+          python3 -c "
+          import os
+          f = open('/tmp/env.dat', 'w')
+          for i in range(50):
+              f.write('x'); f.flush(); os.fsync(f.fileno())
+          "
+      - name: Check the count
+        run: |
+          bin/pit summary | tee summary.md
+          grep -q '^| python3 | 50 |' summary.md
+
+  alpine-docker:
+    # pit in alpine:3.22 started with docker run on the host runner. This
+    # covers arm64, where a container job cannot run JavaScript actions.
     needs: build-linux
     strategy:
       fail-fast: false
@@ -113,10 +153,7 @@ jobs:
           - os: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
-    container: alpine:3.22
     steps:
-      - name: Install the tools
-        run: apk add --no-cache python3 nodejs git
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -124,10 +161,11 @@ jobs:
         with:
           name: pit-linux-${{ matrix.arch }}
           path: bin
-      - name: Check pit on Alpine
+      - name: Check pit in alpine:3.22
         run: |
           chmod +x bin/pit
-          sh scripts/alpine-check.sh "$PWD/bin/pit"
+          docker run --rm -v "$PWD:/w:ro" alpine:3.22 sh -c \
+            'apk add --no-cache python3 >/dev/null && sh /w/scripts/alpine-check.sh /w/bin/pit'
 
   build:
     strategy:
