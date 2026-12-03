@@ -16,6 +16,7 @@ import (
 
 // Record is the data of one process that ran with libnosync.
 type Record struct {
+	File  string // the path of the .rec file
 	PID   int
 	Mode  string
 	Comm  string
@@ -41,6 +42,7 @@ func ParseDir(dir string) ([]Record, int, error) {
 			skipped++
 			continue
 		}
+		r.File = filepath.Join(dir, e.Name())
 		recs = append(recs, r)
 	}
 	sort.SliceStable(recs, func(i, j int) bool { return recs[i].PID < recs[j].PID })

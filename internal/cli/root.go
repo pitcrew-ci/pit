@@ -13,6 +13,6 @@ func NewRoot(version string) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr(err) })
-	root.AddCommand(newVersionCmd(version), newUndercutCmd(version), newTelemetryCmd(version), newGarageCmd())
+	root.AddCommand(newVersionCmd(version), newUndercutCmd(version), newTelemetryCmd(version), newGarageCmd(), newSummaryCmd(version), newExportCmd())
 	return root
 }

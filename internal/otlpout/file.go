@@ -18,8 +18,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Append writes one compact protojson line per non-empty signal in b to path.
-func Append(path string, b Batch) error {
+// Lines returns one compact protojson line per non-empty signal in b.
+func Lines(b Batch) ([][]byte, error) {
 	var msgs []proto.Message
 	if len(b.Logs) > 0 {
 		msgs = append(msgs, b.toLogsRequest())
@@ -30,7 +30,25 @@ func Append(path string, b Batch) error {
 	if len(b.Spans) > 0 {
 		msgs = append(msgs, b.toTraceRequest())
 	}
-	if len(msgs) == 0 {
+	opts := protojson.MarshalOptions{Multiline: false}
+	var out [][]byte
+	for _, msg := range msgs {
+		data, err := opts.Marshal(msg)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, data)
+	}
+	return out, nil
+}
+
+// Append writes one compact protojson line per non-empty signal in b to path.
+func Append(path string, b Batch) error {
+	lines, err := Lines(b)
+	if err != nil {
+		return err
+	}
+	if len(lines) == 0 {
 		return nil
 	}
 
@@ -38,13 +56,8 @@ func Append(path string, b Batch) error {
 		return err
 	}
 
-	opts := protojson.MarshalOptions{Multiline: false}
 	var buf bytes.Buffer
-	for _, msg := range msgs {
-		data, err := opts.Marshal(msg)
-		if err != nil {
-			return err
-		}
+	for _, data := range lines {
 		buf.Write(data)
 		buf.WriteByte('\n')
 	}

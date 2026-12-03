@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package report
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/pitcrew-ci/pit/internal/otlpout"
+	"github.com/pitcrew-ci/pit/internal/semconv"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+)
+
+func esc(s string) string {
+	s = strings.ReplaceAll(s, "|", `\|`)
+	return strings.ReplaceAll(s, "\n", " ")
+}
+
+func strAttr(kvs []*commonpb.KeyValue, key string) string {
+	for _, kv := range kvs {
+		if kv.Key == key {
+			return kv.Value.GetStringValue()
+		}
+	}
+	return ""
+}
+
+type prog struct {
+	name  string
+	calls int64
+	secs  float64
+}
+
+// Markdown writes the job summary. It leaves out empty sections.
+func Markdown(bs []otlpout.Batch) string {
+	var undercut, doctor []string
+	progs := map[string]*prog{}
+	var snapshot map[string]any
+
+	for _, b := range bs {
+		for _, l := range b.Logs {
+			switch l.EventName {
+			case semconv.PitcrewUndercutEvent:
+				a := strAttr(l.Attributes, semconv.PitcrewUndercutAction)
+				if a == "" {
+					continue
+				}
+				undercut = append(undercut, fmt.Sprintf("| %s | %s | %s |", esc(a),
+					esc(strAttr(l.Attributes, semconv.PitcrewUndercutResult)),
+					esc(strAttr(l.Attributes, semconv.PitcrewUndercutReason))))
+			case semconv.PitcrewDoctorFinding:
+				doctor = append(doctor, fmt.Sprintf("- %s `%s`: %s", l.SeverityText,
+					strAttr(l.Attributes, semconv.PitcrewDoctorCheck), esc(l.Body.GetStringValue())))
+			case semconv.PitcrewTelemetrySnapshot:
+				snapshot = attrMap(l.Body.GetKvlistValue().GetValues())
+			}
+		}
+		for _, m := range b.Metrics {
+			if m.Name != semconv.PitcrewNosyncCalls && m.Name != semconv.PitcrewNosyncDuration {
+				continue
+			}
+			for _, p := range points(m) {
+				name := strAttr(p.Attributes, "process.executable.name")
+				if progs[name] == nil {
+					progs[name] = &prog{name: name}
+				}
+				if m.Name == semconv.PitcrewNosyncCalls {
+					progs[name].calls += p.GetAsInt()
+				} else {
+					progs[name].secs += p.GetAsDouble()
+				}
+			}
+		}
+	}
+
+	var sb strings.Builder
+	section := func(title string) { sb.WriteString("## " + title + "\n\n") }
+
+	if len(undercut) > 0 {
+		section("Undercut")
+		sb.WriteString("| Action | Result | Reason |\n| --- | --- | --- |\n")
+		sb.WriteString(strings.Join(undercut, "\n") + "\n\n")
+	}
+	if len(progs) > 0 {
+		var list []*prog
+		for _, p := range progs {
+			list = append(list, p)
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].secs != list[j].secs {
+				return list[i].secs > list[j].secs
+			}
+			return list[i].name < list[j].name
+		})
+		if len(list) > 25 {
+			list = list[:25]
+		}
+		section("Sync calls")
+		sb.WriteString("| Program | Calls | Seconds |\n| --- | ---: | ---: |\n")
+		for _, p := range list {
+			fmt.Fprintf(&sb, "| %s | %d | %.3f |\n", esc(p.name), p.calls, p.secs)
+		}
+		sb.WriteString("\n")
+	}
+	if len(doctor) > 0 {
+		section("Doctor")
+		sb.WriteString(strings.Join(doctor, "\n") + "\n\n")
+	}
+	if snapshot != nil {
+		section("Runner")
+		get := func(sec, key string) string {
+			m, _ := snapshot[sec].(map[string]any)
+			if v, ok := m[key]; ok && v != nil {
+				return fmt.Sprint(v)
+			}
+			return "unknown"
+		}
+		sb.WriteString("| Item | Value |\n| --- | --- |\n")
+		fmt.Fprintf(&sb, "| CPU | %s, %s cores |\n", esc(get("cpu", "model")), get("cpu", "nproc"))
+		fmt.Fprintf(&sb, "| Memory | %s MiB |\n", get("memory", "total_mb"))
+		fmt.Fprintf(&sb, "| OS | %s |\n\n", esc(get("os", "pretty_name")))
+	}
+	if sb.Len() == 0 {
+		return "No PitCrew results.\n"
+	}
+	return "# PitCrew results\n\n" + strings.TrimRight(sb.String(), "\n") + "\n"
+}

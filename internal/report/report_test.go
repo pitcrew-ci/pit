@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package report
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pitcrew-ci/pit/internal/ci"
+	"github.com/pitcrew-ci/pit/internal/nosyncrec"
+	"github.com/pitcrew-ci/pit/internal/otlpout"
+	"github.com/pitcrew-ci/pit/internal/semconv"
+	"github.com/pitcrew-ci/pit/internal/telemetry"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+)
+
+func s(k, v string) *commonpb.KeyValue {
+	return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
+}
+
+// fixtureBatches builds batches with all signal types, through a results file.
+func fixtureBatches(t *testing.T) []otlpout.Batch {
+	t.Helper()
+	res := otlpout.NewResource(ci.Context{}, "test")
+	path := filepath.Join(t.TempDir(), "results.otlp.jsonl")
+
+	undercut := otlpout.Batch{Resource: res, Scope: "t", Logs: []*logspb.LogRecord{{
+		EventName: semconv.PitcrewUndercutEvent, SeverityText: "INFO",
+		Attributes: []*commonpb.KeyValue{
+			s(semconv.PitcrewUndercutAction, "nosync"), s(semconv.PitcrewUndercutResult, "applied"),
+			s(semconv.PitcrewUndercutReason, "mode skip"),
+		},
+	}}}
+	probe, err := os.ReadFile("../telemetry/testdata/probe-noisy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, err := telemetry.Convert(probe, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := telemetry.ParseProbe(probe)
+	doctor := otlpout.Batch{Resource: res, Scope: "t", Logs: telemetry.FindingLogs(telemetry.Doctor(m))}
+	recs, _, err := nosyncrec.ParseDir("../nosyncrec/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := otlpout.Batch{Resource: res, Scope: "t", Metrics: nosyncrec.Metrics(recs, time.Now())}
+
+	for _, b := range []otlpout.Batch{undercut, tb, doctor, metrics} {
+		if err := otlpout.Append(path, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bs, _, err := otlpout.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bs
+}
+
+func TestMarkdownSections(t *testing.T) {
+	md := Markdown(fixtureBatches(t))
+	for _, h := range []string{"## Undercut", "## Sync calls", "## Doctor", "## Runner"} {
+		if !strings.Contains(md, h) {
+			t.Fatalf("missing %q in:\n%s", h, md)
+		}
+	}
+	if !strings.Contains(md, "dpkg") || !strings.Contains(md, "Example CPU Model") {
+		t.Fatalf("content missing:\n%s", md)
+	}
+}
+
+func TestMarkdownEmpty(t *testing.T) {
+	if got := strings.TrimSpace(Markdown(nil)); got != "No PitCrew results." {
+		t.Fatal(got)
+	}
+}
+
+func TestMarkdownOmitsEmptySections(t *testing.T) {
+	bs := fixtureBatches(t)
+	var only []otlpout.Batch
+	for _, b := range bs {
+		if len(b.Metrics) > 0 {
+			only = append(only, b)
+		}
+	}
+	md := Markdown(only)
+	if strings.Contains(md, "## Doctor") || strings.Contains(md, "## Undercut") || !strings.Contains(md, "## Sync calls") {
+		t.Fatal(md)
+	}
+}
+
+func TestSimpleJSON(t *testing.T) {
+	data, err := Simple(fixtureBatches(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Resource map[string]any `json:"resource"`
+		Logs     []struct {
+			Event      string         `json:"event"`
+			Attributes map[string]any `json:"attributes"`
+		} `json:"logs"`
+		Metrics []struct {
+			Name   string `json:"name"`
+			Points []struct {
+				Attributes map[string]any `json:"attributes"`
+				Value      float64        `json:"value"`
+			} `json:"points"`
+		} `json:"metrics"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Resource["service.name"] != "pit" || len(doc.Logs) == 0 || len(doc.Metrics) != 2 {
+		t.Fatalf("%s", data)
+	}
+	if doc.Metrics[0].Name != "pitcrew.nosync.calls" || len(doc.Metrics[0].Points) == 0 {
+		t.Fatalf("%s", data)
+	}
+}
