@@ -17,6 +17,24 @@ const (
 	PitcrewNosyncSavingMax = "pitcrew.nosync.saving_max"
 	// Schema version reported by the pitcrew probe.
 	PitcrewProbeSchema = "pitcrew.probe.schema"
+	// CPU time mode.
+	PitcrewSectorsCpuMode = "pitcrew.sectors.cpu.mode"
+	// Direction of disk transfer.
+	PitcrewSectorsDiskDirection = "pitcrew.sectors.disk.direction"
+	// Exit code of the command of the step.
+	PitcrewSectorsExitCode = "pitcrew.sectors.exit_code"
+	// Name of a phase inside a step.
+	PitcrewSectorsPhase = "pitcrew.sectors.phase"
+	// Kind of pressure stall.
+	PitcrewSectorsPsiKind = "pitcrew.sectors.psi.kind"
+	// Resource of a pressure stall counter.
+	PitcrewSectorsResource = "pitcrew.sectors.resource"
+	// Number of samples that pit sectors kept for the step.
+	PitcrewSectorsSampleCount = "pitcrew.sectors.sample_count"
+	// Last sample period in seconds.
+	PitcrewSectorsSampleInterval = "pitcrew.sectors.sample_interval"
+	// Name of the step that pit sectors ran.
+	PitcrewSectorsStep = "pitcrew.sectors.step"
 	// Undercut action name.
 	PitcrewUndercutAction = "pitcrew.undercut.action"
 	// Profile selected for the undercut run.
@@ -33,6 +51,20 @@ const (
 	PitcrewNosyncCalls = "pitcrew.nosync.calls"
 	// Duration of sync calls observed by libnosync.
 	PitcrewNosyncDuration = "pitcrew.nosync.duration"
+	// CPU time of the machine during the step.
+	PitcrewSectorsCpuTime = "pitcrew.sectors.cpu.time"
+	// Time that whole disks were busy during the step.
+	PitcrewSectorsDiskBusyTime = "pitcrew.sectors.disk.busy_time"
+	// Bytes that whole disks transferred during the step.
+	PitcrewSectorsDiskIo = "pitcrew.sectors.disk.io"
+	// Available memory during the step.
+	PitcrewSectorsMemoryAvailable = "pitcrew.sectors.memory.available"
+	// Dirty page memory during the step.
+	PitcrewSectorsMemoryDirty = "pitcrew.sectors.memory.dirty"
+	// Memory under writeback during the step.
+	PitcrewSectorsMemoryWriteback = "pitcrew.sectors.memory.writeback"
+	// Pressure stall time of the machine during the step.
+	PitcrewSectorsPsiStallTime = "pitcrew.sectors.psi.stall_time"
 )
 
 // Event names.
@@ -41,6 +73,8 @@ const (
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
 	// Records what skip mode saves at most, from the calls that count mode measured.
 	PitcrewNosyncVerdict = "pitcrew.nosync.verdict"
+	// Records that the command of a step did not start. The body holds a short reason.
+	PitcrewSectorsError = "pitcrew.sectors.error"
 	// Records that the telemetry command failed. The body holds a short reason.
 	PitcrewTelemetryError = "pitcrew.telemetry.error"
 	// Records a runner telemetry snapshot from the probe.

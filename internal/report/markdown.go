@@ -124,6 +124,7 @@ func Markdown(bs []otlpout.Batch) string {
 			sb.WriteString("**" + nosyncrec.VerdictText(saving, uint64(openSync)) + "**\n\n")
 		}
 	}
+	sb.WriteString(sectorsSection(bs))
 	if len(doctor) > 0 {
 		section("Doctor")
 		sb.WriteString(strings.Join(doctor, "\n") + "\n\n")
