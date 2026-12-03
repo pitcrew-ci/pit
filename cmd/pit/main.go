@@ -15,6 +15,6 @@ func main() {
 	cmd := cli.NewRoot(version)
 	if err := cmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(cli.ExitCode(err))
 	}
 }

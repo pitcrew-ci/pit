@@ -74,3 +74,11 @@ func ResultsDir(c Context, getenv func(string) string) string {
 	}
 	return filepath.Join(home, ".local", "state", "pitcrew")
 }
+
+// ResultsFileName is the name of the results file in the results folder.
+const ResultsFileName = "results.otlp.jsonl"
+
+// ResultsFile returns the path of the results file.
+func ResultsFile(c Context, getenv func(string) string) string {
+	return filepath.Join(ResultsDir(c, getenv), ResultsFileName)
+}

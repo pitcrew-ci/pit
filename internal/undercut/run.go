@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package undercut
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/pitcrew-ci/pit/internal/ci"
+	"github.com/pitcrew-ci/pit/internal/otlpout"
+	"github.com/pitcrew-ci/pit/internal/semconv"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+)
+
+// OSExec runs real commands with os/exec.
+type OSExec struct{}
+
+// Run runs the command and returns its error.
+func (OSExec) Run(ctx context.Context, name string, args ...string) error {
+	return exec.CommandContext(ctx, name, args...).Run()
+}
+
+// Run applies the profile in this order: guard, profile, nosync, tmpfs,
+// hygiene, static check. It appends one log record for each result.
+// It returns an error only for a write failure, or for a skipped or failed
+// action when Strict is set.
+func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, out io.Writer) ([]Result, error) {
+	if o.Profile == "" {
+		o.Profile = "fast"
+	}
+	if o.Nosync == "" {
+		o.Nosync = "skip"
+	}
+	if fsRoot == "" {
+		fsRoot = "/"
+	}
+	var results []Result
+
+	if o.Profile == "fast" && !o.AllowFork && isFork(c) {
+		o.Profile = "durable"
+		results = append(results, Result{"fork_guard", "applied", "pull request from a fork: profile is durable"})
+	}
+
+	if o.Profile == "fast" {
+		if o.Nosync != "off" {
+			results = append(results, applyNosync(ctx, c, o, fsRoot, out))
+		}
+		for _, t := range o.Tmpfs {
+			results = append(results, applyTmpfs(ctx, x, t))
+		}
+		if o.Hygiene {
+			results = append(results, applyHygiene(ctx, x))
+		}
+		if o.Nosync != "off" {
+			results = append(results, staticCheck(o.CheckBins)...)
+		}
+	}
+
+	if err := record(c, o, results); err != nil {
+		return results, err
+	}
+	if o.Strict {
+		for _, r := range results {
+			if r.Result == "skipped" || r.Result == "failed" {
+				return results, fmt.Errorf("%s %s: %s", r.Action, r.Result, r.Reason)
+			}
+		}
+	}
+	return results, nil
+}
+
+func kv(k, v string) *commonpb.KeyValue {
+	return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
+}
+
+func record(c ci.Context, o Options, results []Result) error {
+	now := uint64(time.Now().UnixNano())
+	var logs []*logspb.LogRecord
+	for _, r := range results {
+		sev, text := logspb.SeverityNumber_SEVERITY_NUMBER_INFO, "INFO"
+		switch {
+		case r.Result == "failed":
+			sev, text = logspb.SeverityNumber_SEVERITY_NUMBER_ERROR, "ERROR"
+		case r.Action == "fork_guard" || r.Result == "skipped":
+			sev, text = logspb.SeverityNumber_SEVERITY_NUMBER_WARN, "WARN"
+		}
+		logs = append(logs, &logspb.LogRecord{
+			TimeUnixNano: now, ObservedTimeUnixNano: now,
+			SeverityNumber: sev, SeverityText: text,
+			EventName: semconv.PitcrewUndercutEvent,
+			Body:      &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: r.Action + ": " + r.Result}},
+			Attributes: []*commonpb.KeyValue{
+				kv(semconv.PitcrewUndercutProfile, o.Profile),
+				kv(semconv.PitcrewUndercutAction, r.Action),
+				kv(semconv.PitcrewUndercutResult, r.Result),
+				kv(semconv.PitcrewUndercutReason, r.Reason),
+			},
+		})
+	}
+	if len(results) == 0 {
+		logs = append(logs, &logspb.LogRecord{
+			TimeUnixNano: now, ObservedTimeUnixNano: now,
+			SeverityNumber: logspb.SeverityNumber_SEVERITY_NUMBER_INFO, SeverityText: "INFO",
+			EventName:  semconv.PitcrewUndercutEvent,
+			Body:       &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "profile: " + o.Profile}},
+			Attributes: []*commonpb.KeyValue{kv(semconv.PitcrewUndercutProfile, o.Profile)},
+		})
+	}
+	b := otlpout.Batch{
+		Resource: otlpout.NewResource(c, o.Version),
+		Scope:    "pit.undercut",
+		Logs:     logs,
+	}
+	return otlpout.Append(ci.ResultsFile(c, os.Getenv), b)
+}

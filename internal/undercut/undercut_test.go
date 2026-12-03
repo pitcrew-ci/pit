@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package undercut
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pitcrew-ci/pit/internal/ci"
+	"github.com/pitcrew-ci/pit/internal/otlpout"
+)
+
+type fakeExec struct {
+	calls    []string
+	failSudo bool
+	active   map[string]bool
+}
+
+func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
+	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	if name == "sudo" && f.failSudo {
+		return errors.New("sudo: a password is required")
+	}
+	if name == "systemctl" && len(args) > 0 && args[0] == "is-active" {
+		if f.active[args[len(args)-1]] {
+			return nil
+		}
+		return errors.New("inactive")
+	}
+	return nil
+}
+
+// setup serves a fake libnosync release and points pit at temp folders.
+func setup(t *testing.T, tamper bool) (results string) {
+	t.Helper()
+	body := []byte("fake library")
+	sum := sha256.Sum256(body)
+	hexSum := hex.EncodeToString(sum[:])
+	if tamper {
+		hexSum = strings.Repeat("0", 64)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "SHA256SUMS") {
+			for _, libc := range []string{"glibc", "musl"} {
+				for _, m := range []string{"x86_64", "aarch64"} {
+					fmt.Fprintf(w, "%s  libnosync-%s-%s.so\n", hexSum, libc, m)
+				}
+			}
+			return
+		}
+		w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("PIT_RELEASE_BASE", srv.URL)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GITHUB_ACTIONS", "")
+	results = t.TempDir()
+	t.Setenv("PIT_DIR", results)
+	return results
+}
+
+func writeEvent(t *testing.T, head, base string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "event.json")
+	js := fmt.Sprintf(`{"pull_request":{"head":{"repo":{"full_name":%q}}},"repository":{"full_name":%q}}`, head, base)
+	if err := os.WriteFile(p, []byte(js), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestForkGuard(t *testing.T) {
+	setup(t, false)
+	c := ci.Context{EventName: "pull_request", EventPath: writeEvent(t, "evil/r", "org/r"), Repository: "org/r"}
+	res, err := Run(context.Background(), c, Options{Profile: "fast"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].Action != "fork_guard" || res[0].Result != "applied" {
+		t.Fatalf("results: %+v", res)
+	}
+	// With --allow-fork the profile stays fast.
+	var sb strings.Builder
+	res, _ = Run(context.Background(), c, Options{Profile: "fast", AllowFork: true}, &fakeExec{}, t.TempDir(), &sb)
+	if res[0].Action != "nosync" {
+		t.Fatalf("allow-fork results: %+v", res)
+	}
+}
+
+func TestSameRepoPRStaysFast(t *testing.T) {
+	setup(t, false)
+	c := ci.Context{EventName: "pull_request", EventPath: writeEvent(t, "org/r", "org/r"), Repository: "org/r"}
+	res, err := Run(context.Background(), c, Options{Profile: "fast"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if r.Action == "fork_guard" {
+			t.Fatal("same-repo PR must not trigger the guard")
+		}
+	}
+}
+
+func TestDurableChangesNothing(t *testing.T) {
+	setup(t, false)
+	envf := filepath.Join(t.TempDir(), "env")
+	c := ci.Context{InActions: true, EnvFile: envf}
+	x := &fakeExec{}
+	o := Options{Profile: "durable", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	res, err := Run(context.Background(), c, o, x, t.TempDir(), &strings.Builder{})
+	if err != nil || len(res) != 0 || len(x.calls) != 0 {
+		t.Fatalf("res=%v err=%v calls=%v", res, err, x.calls)
+	}
+	if _, err := os.Stat(envf); !os.IsNotExist(err) {
+		t.Fatal("env file was touched")
+	}
+}
+
+func TestNosyncInActions(t *testing.T) {
+	results := setup(t, false)
+	envf := filepath.Join(t.TempDir(), "env")
+	c := ci.Context{InActions: true, EnvFile: envf}
+	_, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "count"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(envf)
+	s := string(data)
+	for _, want := range []string{"LD_PRELOAD=", "NOSYNC_MODE=count", "NOSYNC_DIR=" + filepath.Join(results, "nosync")} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("env file lacks %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestNosyncOutsideActions(t *testing.T) {
+	results := setup(t, false)
+	var out strings.Builder
+	_, err := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), "export "); n != 3 {
+		t.Fatalf("want 3 export lines, got %d:\n%s", n, out.String())
+	}
+	// Only the results folder and the cache change.
+	if _, err := os.Stat(filepath.Join(results, "results.otlp.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLibcDetect(t *testing.T) {
+	root := t.TempDir()
+	if got := DetectLibc(root); got != "glibc" {
+		t.Fatalf("got %s", got)
+	}
+	os.MkdirAll(filepath.Join(root, "lib"), 0o755)
+	os.WriteFile(filepath.Join(root, "lib", "ld-musl-x86_64.so.1"), nil, 0o644)
+	if got := DetectLibc(root); got != "musl" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestMuslLibraryChosen(t *testing.T) {
+	setup(t, false)
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "lib"), 0o755)
+	os.WriteFile(filepath.Join(root, "lib", "ld-musl-x86_64.so.1"), nil, 0o644)
+	res, _ := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, root, &strings.Builder{})
+	if !strings.Contains(res[0].Reason, "libnosync-musl-") {
+		t.Fatalf("reason: %s", res[0].Reason)
+	}
+}
+
+func TestTmpfsNeedsSize(t *testing.T) {
+	for _, bad := range []string{"/x", "/x:", "/x:2", "/x:0m", "x:2g"} {
+		if _, err := ParseTmpfs(bad); err == nil {
+			t.Fatalf("%q must fail", bad)
+		}
+	}
+	s, err := ParseTmpfs("/x:2g")
+	if err != nil || s.SizeMB != 2048 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	s, _ = ParseTmpfs("/x:512m")
+	if s.SizeMB != 512 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestNoSudoSkips(t *testing.T) {
+	setup(t, false)
+	x := &fakeExec{failSudo: true, active: map[string]bool{"man-db.timer": true}}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || res[0].Result != "skipped" || res[1].Result != "skipped" {
+		t.Fatalf("results: %+v", res)
+	}
+}
+
+func TestTmpfsAndHygieneCommands(t *testing.T) {
+	setup(t, false)
+	x := &fakeExec{active: map[string]bool{"man-db.timer": true}}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(x.calls, "\n")
+	for _, want := range []string{
+		"sudo -n mkdir -p /x",
+		"sudo -n mount -t tmpfs -o size=64m,mode=1777 tmpfs /x",
+		"sudo -n systemctl stop man-db.timer",
+		"sudo -n systemctl mask man-db.timer",
+	} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("missing call %q in:\n%s", want, all)
+		}
+	}
+}
+
+func TestStrict(t *testing.T) {
+	setup(t, false)
+	x := &fakeExec{failSudo: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}}
+	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatalf("no strict: %v", err)
+	}
+	o.Strict = true
+	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err == nil {
+		t.Fatal("strict must fail")
+	}
+}
+
+func TestChecksumMismatchInRun(t *testing.T) {
+	results := setup(t, true)
+	o := Options{Profile: "fast", Nosync: "skip"}
+	res, err := Run(context.Background(), ci.Context{}, o, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil || res[0].Result != "failed" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	bs, _, _ := otlpout.ReadFile(filepath.Join(results, "results.otlp.jsonl"))
+	if len(bs) == 0 || bs[0].Logs[0].SeverityText != "ERROR" {
+		t.Fatal("no ERROR log record")
+	}
+	o.Strict = true
+	if _, err := Run(context.Background(), ci.Context{}, o, &fakeExec{}, t.TempDir(), &strings.Builder{}); err == nil {
+		t.Fatal("strict must fail")
+	}
+}
+
+func TestStaticCheck(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.go")
+	os.WriteFile(src, []byte("package main\nfunc main(){}\n"), 0o644)
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	cmd := exec.Command("go", "build", "-o", filepath.Join(bin, "statictool"), src)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", bin)
+	res := staticCheck([]string{"statictool", "missing"})
+	if len(res) != 1 || res[0].Result != "skipped" || !strings.Contains(res[0].Reason, "static binary: LD_PRELOAD has no effect") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestResultsLogged(t *testing.T) {
+	results := setup(t, false)
+	x := &fakeExec{failSudo: true}
+	o := Options{Profile: "fast", Nosync: "skip", Tmpfs: []TmpfsSpec{{"/x", 64}}}
+	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs, bad, err := otlpout.ReadFile(filepath.Join(results, "results.otlp.jsonl"))
+	if err != nil || bad != 0 {
+		t.Fatal(err, bad)
+	}
+	n := 0
+	for _, b := range bs {
+		for _, l := range b.Logs {
+			n++
+			if l.EventName != "pitcrew.undercut.action" {
+				t.Fatalf("event %q", l.EventName)
+			}
+			keys := map[string]bool{}
+			for _, a := range l.Attributes {
+				keys[a.Key] = true
+			}
+			for _, k := range []string{"pitcrew.undercut.profile", "pitcrew.undercut.action", "pitcrew.undercut.result", "pitcrew.undercut.reason"} {
+				if !keys[k] {
+					t.Fatalf("missing attribute %s", k)
+				}
+			}
+		}
+	}
+	if n != len(res) {
+		t.Fatalf("%d log records for %d results", n, len(res))
+	}
+}

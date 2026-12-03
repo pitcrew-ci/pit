@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package undercut
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+)
+
+func applyTmpfs(ctx context.Context, x Exec, t TmpfsSpec) Result {
+	if runtime.GOOS != "linux" {
+		return Result{"tmpfs", "skipped", "tmpfs needs Linux"}
+	}
+	if err := x.Run(ctx, "sudo", "-n", "mkdir", "-p", t.Dir); err != nil {
+		return Result{"tmpfs", "skipped", "no root access: sudo -n failed for " + t.Dir}
+	}
+	opts := fmt.Sprintf("size=%dm,mode=1777", t.SizeMB)
+	if err := x.Run(ctx, "sudo", "-n", "mount", "-t", "tmpfs", "-o", opts, "tmpfs", t.Dir); err != nil {
+		return Result{"tmpfs", "failed", fmt.Sprintf("mount of %s failed: %v", t.Dir, err)}
+	}
+	return Result{"tmpfs", "applied", fmt.Sprintf("%s, %d MiB", t.Dir, t.SizeMB)}
+}
