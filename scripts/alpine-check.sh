@@ -48,10 +48,12 @@ check_mode() {
   mode=$1
   expect=$2
   echo "== $mode mode"
-  # Use one fresh home folder for each mode. pit keeps the counters there.
+  # Use one fresh home folder and one fresh temp folder for each mode. pit
+  # keeps the counters there. On GitHub, pit uses RUNNER_TEMP.
   HOME="$work/home-$mode"
-  export HOME
-  mkdir -p "$HOME"
+  RUNNER_TEMP="$work/temp-$mode"
+  export HOME RUNNER_TEMP
+  mkdir -p "$HOME" "$RUNNER_TEMP"
   (
     eval "$("$pit" undercut --nosync "$mode")"
     case "${LD_PRELOAD:-}" in
