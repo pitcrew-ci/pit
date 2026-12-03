@@ -1,0 +1,6 @@
+nosync-record 1
+pid 102
+mode count
+comm sqlite3
+fsync 0000000001 0000000002000000
+sync_file_range 0000000002 0000000000001000

@@ -1,0 +1,5 @@
+nosync-record 1
+pid 101
+mode skip
+comm dpkg
+fsync 0000000004 0000000500000000
