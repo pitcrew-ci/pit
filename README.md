@@ -122,6 +122,24 @@ error exits with 1.
 
 Prints `pit <version>`.
 
+### pit sectors
+
+Runs one step and records where its time goes. It samples CPU, pressure
+(PSI), disk and memory counters on Linux. It writes a step span, phase
+spans and metrics to the results file.
+
+```sh
+pit sectors --name build -- make -j4
+pit sectors --mark test    # inside the command: start the phase "test"
+```
+
+The exit code of `pit sectors` is the exit code of the command. A signal
+that ends the command gives 128 plus the signal number. A command that is
+not found gives 127. A command that cannot start gives 126. A usage error
+of `pit sectors` gives 2, so a command can also give 2. A failure of the
+sampling or of the results file does not change the exit code. `pit` does
+not record the arguments or the environment of the command.
+
 ## Results file and OTLP settings
 
 pit appends results to `results.otlp.jsonl` in the results folder. The
