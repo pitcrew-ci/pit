@@ -35,6 +35,7 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   It is the counted calls times the measured time of one call. It is also
   recorded as the event `pitcrew.nosync.verdict` with the attribute
   `pitcrew.nosync.saving_max`. Under 1 s, the line advises to leave nosync off.
+  libnosync does not time the writes of files that are open with `O_SYNC` or `O_DSYNC`. When the job opens such files, the line says that the limit is unknown and gives no advice.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
 - `--check-bin NAME` (repeat for more). Warns when the program is a static

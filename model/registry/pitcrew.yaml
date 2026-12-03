@@ -129,8 +129,13 @@ groups:
       - id: pitcrew.nosync.saving_max
         type: double
         stability: development
-        brief: Upper bound, in seconds, of the time that skip mode saves. It is the counted calls times the measured time of one call.
+        brief: Upper bound, in seconds, of the time that skip mode saves. It is the measured time of the counted sync calls. It leaves out the write time of files that are open with O_SYNC or O_DSYNC; see pitcrew.nosync.open_sync_files.
         examples: [12.4]
+      - id: pitcrew.nosync.open_sync_files
+        type: int
+        stability: development
+        brief: Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown.
+        examples: [0]
 
   - id: registry.pitcrew.probe
     type: attribute_group
@@ -203,6 +208,8 @@ groups:
     attributes:
       - ref: pitcrew.nosync.saving_max
         requirement_level: required
+      - ref: pitcrew.nosync.open_sync_files
+        requirement_level: recommended
 
   - id: event.pitcrew.telemetry.snapshot
     type: event

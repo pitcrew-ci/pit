@@ -39,6 +39,7 @@ func Markdown(bs []otlpout.Batch) string {
 	progs := map[string]*prog{}
 	var snapshot map[string]any
 	var saving float64
+	var openSync int64
 	var hasVerdict bool
 
 	for _, b := range bs {
@@ -60,6 +61,9 @@ func Markdown(bs []otlpout.Batch) string {
 					if kv.Key == semconv.PitcrewNosyncSavingMax {
 						saving += kv.Value.GetDoubleValue()
 						hasVerdict = true
+					}
+					if kv.Key == semconv.PitcrewNosyncOpenSyncFiles {
+						openSync += kv.Value.GetIntValue()
 					}
 				}
 			case semconv.PitcrewTelemetrySnapshot:
@@ -117,7 +121,7 @@ func Markdown(bs []otlpout.Batch) string {
 			sb.WriteString("\n")
 		}
 		if hasVerdict {
-			sb.WriteString("**" + nosyncrec.VerdictText(saving) + "**\n\n")
+			sb.WriteString("**" + nosyncrec.VerdictText(saving, uint64(openSync)) + "**\n\n")
 		}
 	}
 	if len(doctor) > 0 {

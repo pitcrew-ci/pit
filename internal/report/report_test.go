@@ -157,6 +157,23 @@ func TestMarkdownVerdict(t *testing.T) {
 	}
 }
 
+func TestMarkdownVerdictSumsTheAdviceOnce(t *testing.T) {
+	res := otlpout.NewResource(ci.Context{}, "test")
+	path := filepath.Join(t.TempDir(), "results.otlp.jsonl")
+	for i := 0; i < 2; i++ { // two conversions of 0.6 s: the total is above 1 s
+		b := otlpout.Batch{Resource: res, Scope: "t", Logs: []*logspb.LogRecord{
+			nosyncrec.VerdictLog(nosyncrec.Verdict{MaxSavingSeconds: 0.6}, time.Now())}}
+		if err := otlpout.Append(path, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bs, _, _ := otlpout.ReadFile(path)
+	md := Markdown(bs)
+	if !strings.Contains(md, "at most 1.20 s.") || strings.Contains(md, "leave nosync off") {
+		t.Fatalf("md:\n%s", md)
+	}
+}
+
 func TestMarkdownNoVerdictWithoutCountData(t *testing.T) {
 	if md := Markdown(fixtureBatches(t)); strings.Contains(md, "fsync skip saves") {
 		t.Fatalf("unexpected verdict:\n%s", md)

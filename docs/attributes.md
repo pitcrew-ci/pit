@@ -9,7 +9,8 @@
 | `pitcrew.doctor.check` | string | development | Name of the diagnostic check. |
 | `pitcrew.nosync.kind` | enum (`fsync`, `fdatasync`, `sync`, `syncfs`, `msync`, `sync_file_range`, `open_sync`) | development | Intercepted sync call kind. |
 | `pitcrew.nosync.mode` | string | development | Operating mode of libnosync. |
-| `pitcrew.nosync.saving_max` | double | development | Upper bound, in seconds, of the time that skip mode saves. It is the counted calls times the measured time of one call. |
+| `pitcrew.nosync.open_sync_files` | int | development | Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown. |
+| `pitcrew.nosync.saving_max` | double | development | Upper bound, in seconds, of the time that skip mode saves. It is the measured time of the counted sync calls. It leaves out the write time of files that are open with O_SYNC or O_DSYNC; see pitcrew.nosync.open_sync_files. |
 | `pitcrew.probe.schema` | string | development | Schema version reported by the pitcrew probe. |
 | `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |

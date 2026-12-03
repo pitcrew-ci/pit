@@ -23,7 +23,7 @@ func TestVerdictCountMode(t *testing.T) {
 	if v.Calls != 12 {
 		t.Errorf("calls = %d, want 12", v.Calls)
 	}
-	// fsync: 10 calls, mean 0.6 s; fdatasync: 2 calls, mean 0.25 s.
+	// fsync: 6 s in 10 calls; fdatasync: 0.5 s in 2 calls.
 	if math.Abs(v.MaxSavingSeconds-6.5) > 1e-9 {
 		t.Errorf("saving = %v, want 6.5", v.MaxSavingSeconds)
 	}
@@ -48,10 +48,10 @@ func TestVerdictZeroCalls(t *testing.T) {
 }
 
 func TestVerdictText(t *testing.T) {
-	if got := VerdictText(12.345); got != "fsync skip saves at most 12.35 s." {
+	if got := VerdictText(12.345, 0); got != "fsync skip saves at most 12.35 s." {
 		t.Errorf("got %q", got)
 	}
-	got := VerdictText(0.4)
+	got := VerdictText(0.4, 0)
 	if !strings.HasPrefix(got, "fsync skip saves at most 0.40 s.") || !strings.Contains(got, "leave nosync off") {
 		t.Errorf("got %q", got)
 	}
@@ -71,7 +71,26 @@ func TestVerdictLog(t *testing.T) {
 	if got != 2.5 {
 		t.Errorf("attribute = %v", got)
 	}
-	if l.Body.GetStringValue() != VerdictText(2.5) {
+	if l.Body.GetStringValue() != VerdictLine(2.5) {
 		t.Errorf("body = %q", l.Body.GetStringValue())
+	}
+}
+
+func TestVerdictOpenSync(t *testing.T) {
+	recs := []Record{{Mode: "count", Calls: map[string]uint64{"fsync": 1, "open_sync": 3}, Nanos: map[string]uint64{"fsync": 100_000_000, "open_sync": 0}}}
+	v, ok := ComputeVerdict(recs)
+	if !ok || v.OpenSyncCalls != 3 || v.Calls != 1 {
+		t.Fatalf("v = %+v", v)
+	}
+	text := VerdictText(v.MaxSavingSeconds, v.OpenSyncCalls)
+	if strings.Contains(text, "leave nosync off") {
+		t.Errorf("advice with O_SYNC files: %q", text)
+	}
+	if !strings.Contains(text, "limit is unknown") || !strings.Contains(text, "3 files") {
+		t.Errorf("text = %q", text)
+	}
+	// The event body never holds the advice: it is the same for each conversion.
+	if body := VerdictLog(Verdict{MaxSavingSeconds: 0.2}, time.Unix(1, 0)).Body.GetStringValue(); strings.Contains(body, "leave") {
+		t.Errorf("body = %q", body)
 	}
 }

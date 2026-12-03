@@ -4,7 +4,6 @@ package nosyncrec
 
 import (
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/pitcrew-ci/pit/internal/semconv"
@@ -14,19 +13,26 @@ import (
 
 // Verdict says what the skip mode saves at most.
 type Verdict struct {
-	Calls            uint64  // counted sync calls
-	MaxSavingSeconds float64 // counted calls times the measured time of one call
+	Calls            uint64  // counted sync calls, without open_sync
+	MaxSavingSeconds float64 // the measured time of the counted calls
+	// OpenSyncCalls is the number of files opened with O_SYNC or O_DSYNC.
+	// libnosync does not time their writes, so the saving of skip is unknown
+	// for them, and MaxSavingSeconds is not an upper bound when it is above 0.
+	OpenSyncCalls uint64
 }
 
 // ComputeVerdict uses only the records of the count mode. Only in that mode
 // the library calls the real function and measures the time of each call.
-// For each call kind, it takes the mean time of one call and multiplies it
-// by the number of calls. The result is an upper bound: skip mode removes the
-// call, but the job can still wait on other work. It returns false when no
+// The time of the counted calls is the number of calls times the mean time of
+// one call, which is the sum of the measured times. It returns false when no
 // record has the mode count.
+//
+// The result is an upper bound only for the call kinds that libnosync times.
+// It does not time the writes of a file that is open with O_SYNC or O_DSYNC.
+// The count of those files is in OpenSyncCalls.
 func ComputeVerdict(recs []Record) (Verdict, bool) {
-	calls := map[string]uint64{}
-	nanos := map[string]uint64{}
+	var v Verdict
+	var nanos uint64
 	found := false
 	for _, r := range recs {
 		if r.Mode != "count" {
@@ -34,34 +40,34 @@ func ComputeVerdict(recs []Record) (Verdict, bool) {
 		}
 		found = true
 		for kind, n := range r.Calls {
-			calls[kind] += n
-			nanos[kind] += r.Nanos[kind]
+			if kind == "open_sync" {
+				v.OpenSyncCalls += n
+				continue
+			}
+			v.Calls += n
+			nanos += r.Nanos[kind]
 		}
 	}
 	if !found {
 		return Verdict{}, false
 	}
-	kinds := make([]string, 0, len(calls))
-	for k := range calls {
-		kinds = append(kinds, k)
-	}
-	sort.Strings(kinds)
-	var v Verdict
-	for _, k := range kinds {
-		if calls[k] == 0 {
-			continue
-		}
-		perCall := float64(nanos[k]) / 1e9 / float64(calls[k])
-		v.Calls += calls[k]
-		v.MaxSavingSeconds += float64(calls[k]) * perCall
-	}
+	v.MaxSavingSeconds = float64(nanos) / 1e9
 	return v, true
 }
 
-// VerdictText is the verdict line for the summary.
-func VerdictText(seconds float64) string {
-	s := fmt.Sprintf("fsync skip saves at most %.2f s.", seconds)
-	if seconds < 1 {
+// VerdictLine is the verdict. The event body has this text.
+func VerdictLine(seconds float64) string {
+	return fmt.Sprintf("fsync skip saves at most %.2f s.", seconds)
+}
+
+// VerdictText is the verdict line and the advice for the summary.
+// With files that use O_SYNC or O_DSYNC, the limit is unknown and pit gives no advice.
+func VerdictText(seconds float64, openSync uint64) string {
+	s := VerdictLine(seconds)
+	switch {
+	case openSync > 0:
+		s += fmt.Sprintf(" The limit is unknown: %d files were opened with O_SYNC or O_DSYNC, and pit does not measure their write time.", openSync)
+	case seconds < 1:
 		s += " Under 1 s: leave nosync off."
 	}
 	return s
@@ -74,10 +80,10 @@ func VerdictLog(v Verdict, now time.Time) *logspb.LogRecord {
 		TimeUnixNano: ts, ObservedTimeUnixNano: ts,
 		SeverityNumber: logspb.SeverityNumber_SEVERITY_NUMBER_INFO, SeverityText: "INFO",
 		EventName: semconv.PitcrewNosyncVerdict,
-		Body:      &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: VerdictText(v.MaxSavingSeconds)}},
-		Attributes: []*commonpb.KeyValue{{
-			Key:   semconv.PitcrewNosyncSavingMax,
-			Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: v.MaxSavingSeconds}},
-		}},
+		Body:      &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: VerdictLine(v.MaxSavingSeconds)}},
+		Attributes: []*commonpb.KeyValue{
+			{Key: semconv.PitcrewNosyncSavingMax, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: v.MaxSavingSeconds}}},
+			{Key: semconv.PitcrewNosyncOpenSyncFiles, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: int64(v.OpenSyncCalls)}}},
+		},
 	}
 }

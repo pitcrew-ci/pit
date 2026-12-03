@@ -11,7 +11,9 @@ const (
 	PitcrewNosyncKind = "pitcrew.nosync.kind"
 	// Operating mode of libnosync.
 	PitcrewNosyncMode = "pitcrew.nosync.mode"
-	// Upper bound, in seconds, of the time that skip mode saves. It is the counted calls times the measured time of one call.
+	// Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown.
+	PitcrewNosyncOpenSyncFiles = "pitcrew.nosync.open_sync_files"
+	// Upper bound, in seconds, of the time that skip mode saves. It is the measured time of the counted sync calls. It leaves out the write time of files that are open with O_SYNC or O_DSYNC; see pitcrew.nosync.open_sync_files.
 	PitcrewNosyncSavingMax = "pitcrew.nosync.saving_max"
 	// Schema version reported by the pitcrew probe.
 	PitcrewProbeSchema = "pitcrew.probe.schema"
