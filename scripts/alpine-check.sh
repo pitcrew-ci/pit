@@ -83,8 +83,8 @@ else
   out=$("$pit" telemetry 2>&1 || true)
   echo "$out"
   case "$out" in
-    *bash*) ;;
-    *) fail "telemetry without bash: the message does not name bash" ;;
+    *"apk add bash"*) ;;
+    *) fail "telemetry without bash: the message does not give the apk hint" ;;
   esac
 fi
 

@@ -94,7 +94,7 @@ jobs:
           go-version-file: go.mod
       - name: Build
         run: CGO_ENABLED=0 go build -o pit ./cmd/pit
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pit-linux-${{ matrix.arch }}
           path: pit
@@ -112,10 +112,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pit-linux-amd64
           path: bin
+      - name: Show the runner variables
+        run: env | grep -E '^(RUNNER_ENVIRONMENT|GITHUB_ACTIONS)=' || true
       - name: Check pit with the eval flow
         run: |
           chmod +x bin/pit
@@ -157,7 +159,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pit-linux-${{ matrix.arch }}
           path: bin

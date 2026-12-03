@@ -5,7 +5,9 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,6 +109,17 @@ func TestDoctorChecks(t *testing.T) {
 	noisy, _ := ParseProbe(fixture(t, "probe-noisy.json"))
 	if fs := Doctor(normalize(noisy)); len(fs) != 5 {
 		t.Fatalf("noisy probe: %+v", fs)
+	}
+}
+
+func TestRunWithoutBash(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	old := lookPath
+	lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	defer func() { lookPath = old }()
+	_, err := Run(context.Background(), ci.Context{}, "probe.sh", nil)
+	if !errors.Is(err, ErrNoBash) || !strings.Contains(err.Error(), "apk add bash") {
+		t.Fatalf("got %v", err)
 	}
 }
 
