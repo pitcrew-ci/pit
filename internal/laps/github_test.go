@@ -46,13 +46,13 @@ func TestGitHubRuns(t *testing.T) {
 		_, _ = w.Write([]byte(sb.String()))
 	}))
 	defer srv.Close()
-	g := GitHub{BaseURL: srv.URL, Token: "tok", Version: "1.2.3", HTTP: srv.Client()}
+	g := GitHub{BaseURL: srv.URL, Token: "tok", Version: "1.2.3", HTTP: srv.Client(), Event: "push"}
 	runs, err := g.Runs(context.Background(), "o/r", "ci.yml", "main", 120)
 	if err != nil || len(runs) != 120 {
 		t.Fatalf("runs = %d, err %v", len(runs), err)
 	}
-	if len(queries) != 2 || queries[0] != "branch=main&per_page=100&status=completed" ||
-		queries[1] != "branch=main&page=2&per_page=100&status=completed" {
+	if len(queries) != 2 || queries[0] != "branch=main&event=push&per_page=100&status=completed" ||
+		queries[1] != "branch=main&event=push&page=2&per_page=100&status=completed" {
 		t.Errorf("queries = %v", queries)
 	}
 	if runs[0].Branch != "main" || runs[0].Conclusion != "success" || runs[0].Created.IsZero() {

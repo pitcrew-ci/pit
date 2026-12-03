@@ -173,3 +173,10 @@ func TestMarkdownCellLimit(t *testing.T) {
 		t.Errorf("cell not cut:\n%s", md)
 	}
 }
+
+func TestMarkdownBreaksAutolinks(t *testing.T) {
+	md := Markdown([]Row{row("see http://evil.example/x", VerdictOK, 1, 1, 1), row("www.evil.example", VerdictOK, 1, 1, 1)}, DefaultOptions(), 11)
+	if strings.Contains(md, "://") || strings.Contains(strings.ToLower(md), "www.") {
+		t.Errorf("a bare URL is left:\n%s", md)
+	}
+}

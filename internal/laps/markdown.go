@@ -5,6 +5,7 @@ package laps
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -162,8 +163,12 @@ func esc(s string) string {
 			b.WriteRune(r)
 		}
 	}
-	return b.String()
+	// GitHub makes a link from bare URL text. Break the text so that it is not a link.
+	out := strings.ReplaceAll(b.String(), "://", "&#58;//")
+	return wwwRE.ReplaceAllString(out, "${1}&#46;")
 }
+
+var wwwRE = regexp.MustCompile(`(?i)(www)\.`)
 
 type jsonOptions struct {
 	Recent        int     `json:"recent"`

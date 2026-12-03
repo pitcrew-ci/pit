@@ -124,3 +124,17 @@ func TestReadLocalLongLine(t *testing.T) {
 		t.Fatalf("got %v, warnings %v", got, warns)
 	}
 }
+
+func TestZipEntryCountBeforeParse(t *testing.T) {
+	files := map[string][]byte{}
+	for i := 0; i <= MaxZipEntries; i++ {
+		files[fmt.Sprintf("f%d.txt", i)] = nil
+	}
+	z := makeZip(t, files)
+	if n, ok := zipEntryCount(z); !ok || n != MaxZipEntries+1 {
+		t.Fatalf("count = %d, %v", n, ok)
+	}
+	if _, ok := zipEntryCount([]byte("not a zip")); ok {
+		t.Error("a bad file must give false")
+	}
+}

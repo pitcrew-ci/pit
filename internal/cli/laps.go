@@ -34,6 +34,7 @@ type lapsFlags struct {
 	stat, format, out                         string
 	includeFailed, failOnRegression, noRecord bool
 	steps                                     []string
+	event                                     string
 }
 
 func newLapsCmd(version string) *cobra.Command {
@@ -56,6 +57,7 @@ func newLapsCmd(version string) *cobra.Command {
 	fl.BoolVar(&f.github, "github", false, "read the results artifacts of earlier runs from GitHub")
 	fl.StringVar(&f.repo, "repo", "", "repository OWNER/NAME (default: GITHUB_REPOSITORY)")
 	fl.StringVar(&f.workflow, "workflow", "", "workflow file name, for example ci.yml (default: all workflows)")
+	fl.StringVar(&f.event, "event", "push", "trigger event of the runs: push, schedule, workflow_dispatch, pull_request or any")
 	fl.StringVar(&f.branch, "branch", "", "branch of the runs (default: all branches)")
 	fl.StringVar(&f.artifactPrefix, "artifact-prefix", "pitcrew-results-", "name prefix of the results artifacts")
 	fl.IntVar(&f.runs, "runs", 30, "baseline runs to use, 1 to 100")
@@ -72,6 +74,14 @@ func newLapsCmd(version string) *cobra.Command {
 	fl.BoolVar(&f.failOnRegression, "fail-on-regression", false, "exit 1 when a regression is found")
 	fl.BoolVar(&f.noRecord, "no-record", false, "do not append the verdicts to the results file")
 	return cmd
+}
+
+func validEvent(e string) bool {
+	switch e {
+	case "push", "schedule", "workflow_dispatch", "pull_request", "any":
+		return true
+	}
+	return false
 }
 
 func lapsToken(getenv func(string) string) string {
@@ -98,6 +108,8 @@ func (f *lapsFlags) validate(getenv func(string) string) error {
 		return errors.New("--min-runs must be 1 or more")
 	case f.minDelta < 0:
 		return errors.New("--min-delta must not be negative")
+	case !validEvent(f.event):
+		return fmt.Errorf("--event must be push, schedule, workflow_dispatch, pull_request or any, not %q", f.event)
 	case f.format != "markdown" && f.format != "json":
 		return fmt.Errorf("--format must be markdown or json, not %q", f.format)
 	}
@@ -278,6 +290,9 @@ func readGitHub(ctx context.Context, f lapsFlags, version string, getenv func(st
 		base = getenv("GITHUB_API_URL")
 	}
 	g := laps.GitHub{BaseURL: base, Token: token, Version: version, HTTP: &http.Client{}, CacheDir: fetch.CacheDir(getenv)}
+	if f.event != "any" {
+		g.Event = f.event
+	}
 	if f.branch == "" {
 		if f.failOnRegression {
 			b, err := g.DefaultBranch(ctx, f.repo)
@@ -299,13 +314,14 @@ func readGitHub(ctx context.Context, f lapsFlags, version string, getenv func(st
 	if err != nil {
 		return err
 	}
-	if len(runs) > 0 {
-		defer func() {
+	considered := 0
+	defer func() {
+		if considered > 0 {
 			if matched == 0 {
 				warn("no artifact name starts with %q; use --artifact-prefix when the action has another results-name", f.artifactPrefix)
 			}
-		}()
-	}
+		}
+	}()
 	for _, r := range runs {
 		if r.Conclusion != "success" && !f.includeFailed {
 			continue
@@ -322,6 +338,7 @@ func readGitHub(ctx context.Context, f lapsFlags, version string, getenv func(st
 			}
 			continue
 		}
+		considered++
 		for _, a := range arts {
 			if !strings.HasPrefix(a.Name, f.artifactPrefix) {
 				continue

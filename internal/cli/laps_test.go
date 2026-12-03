@@ -98,6 +98,7 @@ func TestLapsUsage(t *testing.T) {
 		"recent 11":        {"--from", dir, "--recent", "11"},
 		"github no repo":   {"--github"},
 		"github no token":  {"--github", "--repo", "o/r"},
+		"event bad":        {"--from", dir, "--event", "fork"},
 		"format xml":       {"--from", dir, "--format", "xml"},
 		"bad repo":         {"--github", "--repo", "../x"},
 		"bad step pattern": {"--from", dir, "--step", "["},
@@ -427,5 +428,33 @@ func TestLapsLongLineSkipped(t *testing.T) {
 	stdout, stderr, code := runLapsCmd(t, "--from", dir)
 	if code != 0 || !strings.Contains(stderr, "big.otlp.jsonl") || !strings.Contains(stdout, "| test |") {
 		t.Fatalf("exit %d\n%s\n%s", code, stdout, stderr)
+	}
+}
+
+func TestLapsEventFilter(t *testing.T) {
+	lapsEnv(t)
+	t.Setenv("GITHUB_TOKEN", "tok")
+	f := newFakeAPI(t, 2, 0, 0)
+	runLapsCmd(t, "--github", "--repo", "o/r", "--branch", "main")
+	if q := f.query.Load().(string); !strings.Contains(q, "event=push") {
+		t.Errorf("default query = %s", q)
+	}
+	runLapsCmd(t, "--github", "--repo", "o/r", "--branch", "main", "--event", "schedule")
+	if q := f.query.Load().(string); !strings.Contains(q, "event=schedule") {
+		t.Errorf("query = %s", q)
+	}
+	runLapsCmd(t, "--github", "--repo", "o/r", "--branch", "main", "--event", "any")
+	if q := f.query.Load().(string); strings.Contains(q, "event=") {
+		t.Errorf("query = %s", q)
+	}
+}
+
+func TestLapsPrefixHintAllSkipped(t *testing.T) {
+	lapsEnv(t)
+	t.Setenv("GITHUB_TOKEN", "tok")
+	newFakeAPI(t, 1, 0, 1) // the only run has the conclusion failure
+	_, stderr, code := runLapsCmd(t, "--github", "--repo", "o/r", "--branch", "main")
+	if code != 1 || strings.Contains(stderr, "--artifact-prefix") {
+		t.Fatalf("exit %d\n%s", code, stderr)
 	}
 }

@@ -172,7 +172,8 @@ regression, or for regressions without `--fail-on-regression`; 1 for a
 regression with the flag, for no readable input, or for an API failure; 2 for
 a usage error. The token goes only to the GitHub API host. With `--fail-on-regression` and no
 `--branch`, pit uses the default branch of the repository. Without a branch
-filter, the runs of pull requests are in the baseline. The default artifact
+filter, the runs of pull requests are in the baseline. The runs are
+filtered by the event `push` by default; change it with `--event`. The default artifact
 prefix is `pitcrew-results-`. Set `--artifact-prefix` when the action has
 another `results-name`.
 

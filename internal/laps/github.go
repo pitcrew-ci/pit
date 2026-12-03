@@ -68,6 +68,8 @@ type GitHub struct {
 	BaseURL, Token, Version string
 	HTTP                    *http.Client
 	CacheDir                string
+	// Event filters the runs by trigger event. Empty means all events.
+	Event string
 }
 
 // RunRef is a workflow run.
@@ -220,6 +222,9 @@ func (g GitHub) Runs(ctx context.Context, repo, workflow, branch string, n int) 
 		q.Set("per_page", "100")
 		if branch != "" {
 			q.Set("branch", branch)
+		}
+		if g.Event != "" {
+			q.Set("event", g.Event)
 		}
 		if page > 1 {
 			q.Set("page", strconv.Itoa(page))
