@@ -1,0 +1,9 @@
+on: push
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: o/r@v1 # pit-ignore: PIT005, PIT006
+      # pit-ignore: PIT005
+      - uses: o/r@v2
+      - uses: o/r@v3

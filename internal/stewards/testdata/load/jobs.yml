@@ -1,0 +1,32 @@
+on: push
+concurrency: ci
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: x
+    container: alpine:3
+    steps:
+      - run: echo a
+  b:
+    runs-on: ubuntu-latest
+    container:
+      image: node:20
+      options: --user 1000
+    services:
+      db:
+        image: postgres:16
+        options: --health-cmd pg_isready
+        volumes:
+          - /data:/data
+      cache:
+        image: redis:7
+        volumes:
+          - /a:/a
+          - /b:/b
+    strategy:
+      matrix:
+        os: [a, b]
+        v: [1, 2, 3]
+    steps:
+      - run: echo b

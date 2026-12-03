@@ -1,0 +1,7 @@
+name: a
+on: [push, pull_request]
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
