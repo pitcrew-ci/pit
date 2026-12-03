@@ -185,3 +185,34 @@ func TestRevertSkipsUnmountedDir(t *testing.T) {
 		t.Errorf("umount of a dir that is not mounted: %v", rx.calls)
 	}
 }
+
+func TestNosyncSkipsOnNonLinuxHost(t *testing.T) {
+	setup(t, false)
+	old := hostOS
+	hostOS = "darwin"
+	t.Cleanup(func() { hostOS = old })
+	var out strings.Builder
+	// RUNNER_OS is empty here, as on a laptop.
+	res, err := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip", Strict: false}, &fakeExec{}, t.TempDir(), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := find(res, "nosync")
+	if r == nil || r.Result != "skipped" || !strings.Contains(r.Reason, "Linux") {
+		t.Fatalf("nosync = %+v", r)
+	}
+	if out.Len() != 0 {
+		t.Errorf("export lines on a non-Linux host: %q", out.String())
+	}
+}
+
+func TestNosyncRunnerOSStillWins(t *testing.T) {
+	setup(t, false)
+	res, err := Run(context.Background(), ci.Context{OS: "macOS"}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := find(res, "nosync"); r == nil || r.Result != "skipped" {
+		t.Fatalf("nosync = %+v", r)
+	}
+}

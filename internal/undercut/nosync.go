@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
@@ -18,8 +19,12 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
+// hostOS is the operating system of this process. Tests change it.
+var hostOS = runtime.GOOS
+
 func applyNosync(ctx context.Context, c ci.Context, o Options, fsRoot string, out io.Writer) Result {
-	if c.OS != "" && !strings.EqualFold(c.OS, "linux") {
+	// RUNNER_OS is empty outside GitHub Actions, so check the host too.
+	if hostOS != "linux" || (c.OS != "" && !strings.EqualFold(c.OS, "linux")) {
 		return Result{"nosync", "skipped", "libnosync works on Linux only"}
 	}
 	file := fmt.Sprintf("libnosync-%s-%s.so", DetectLibc(fsRoot), machine())
