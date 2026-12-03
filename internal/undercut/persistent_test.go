@@ -627,3 +627,78 @@ func TestRevertRmdirSafety(t *testing.T) {
 		t.Errorf("manifest = %s", data)
 	}
 }
+
+func TestTmpfsFallsBackToSudoMkdirWithNoRmdir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write into any folder")
+	}
+	setup(t, false)
+	parent := resolveDir(t.TempDir())
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(parent, 0o755) })
+	dir := filepath.Join(parent, "data")
+	writeMountInfo(t)
+	x := &fakeExec{}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{dir, 64}}, AllowPersistent: true}
+	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"sudo -n true",
+		"sudo -n mkdir -p -- " + dir,
+		"sudo -n mount -t tmpfs -o size=64m,uid=" + uid + ",gid=" + gid + ",mode=1777 pit-undercut " + dir,
+	}
+	if !reflect.DeepEqual(x.calls, want) {
+		t.Errorf("calls:\n%s", strings.Join(x.calls, "\n"))
+	}
+	if r := find(res, "tmpfs"); r == nil || r.Result != "applied" || !strings.Contains(r.Reason, "made by root") {
+		t.Errorf("tmpfs = %+v", r)
+	}
+	data, _ := os.ReadFile(stateManifest())
+	if strings.Contains(string(data), "rmdir") || !strings.Contains(string(data), "umount") {
+		t.Errorf("manifest = %s", data)
+	}
+	rx := &fakeExec{}
+	writeMountInfo(t)
+	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rx.calls {
+		if strings.Contains(c, "rmdir") || strings.Contains(c, "rm ") {
+			t.Errorf("revert removes with sudo: %s", c)
+		}
+	}
+}
+
+func TestTmpfsRecordsEachFolderThatPitMade(t *testing.T) {
+	setup(t, false)
+	base := resolveDir(t.TempDir())
+	dir := filepath.Join(base, "a", "b")
+	writeMountInfo(t)
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{dir, 64}}, AllowPersistent: true}
+	if _, err := Run(context.Background(), ci.Context{}, o, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(stateManifest())
+	var m manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	want := []Change{{"rmdir", filepath.Join(base, "a")}, {"rmdir", dir}, {"umount", dir}}
+	if !reflect.DeepEqual(m.Changes, want) {
+		t.Errorf("manifest = %v, want %v", m.Changes, want)
+	}
+	writeMountInfo(t)
+	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "a")); !os.IsNotExist(err) {
+		t.Errorf("parent folder made by pit is still there: %v", err)
+	}
+	if _, err := os.Stat(base); err != nil {
+		t.Errorf("folder that existed is gone: %v", err)
+	}
+}

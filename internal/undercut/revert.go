@@ -276,7 +276,9 @@ func revertRmdir(target string) Result {
 	if !fi.IsDir() || !ownedByMe(fi) {
 		return Result{"revert_rmdir", "skipped", "entry dropped: " + target + " is not a folder of the calling user"}
 	}
-	if _, _, found, err := topMount(resolveDir(target)); err != nil || found {
+	if _, _, found, err := topMount(resolveDir(target)); err != nil {
+		return Result{"revert_rmdir", "failed", "cannot read the mount table"}
+	} else if found {
 		return Result{"revert_rmdir", "failed", target + " is still a mount point"}
 	}
 	if err := os.Remove(target); err != nil { // fails when the folder is not empty
