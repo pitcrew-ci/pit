@@ -55,6 +55,18 @@ groups:
               value: revert_umount
               brief: Unmount a tmpfs directory that pit mounted.
               stability: development
+            - id: ramdisk
+              value: ramdisk
+              brief: A RAM disk on macOS.
+              stability: development
+            - id: inject_check
+              value: inject_check
+              brief: A program that does not get the macOS library.
+              stability: development
+            - id: exec
+              value: exec
+              brief: One command started with the library.
+              stability: development
         stability: development
         brief: Undercut action name.
         examples: ["nosync"]
@@ -166,6 +178,14 @@ groups:
             - id: open_sync
               value: open_sync
               brief: open call with O_SYNC or O_DSYNC flags.
+              stability: development
+            - id: fullfsync
+              value: fullfsync
+              brief: fcntl F_FULLFSYNC on macOS.
+              stability: development
+            - id: barrierfsync
+              value: barrierfsync
+              brief: fcntl F_BARRIERFSYNC on macOS.
               stability: development
         stability: development
         brief: Intercepted sync call kind.
