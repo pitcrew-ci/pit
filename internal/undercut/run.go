@@ -45,7 +45,7 @@ func (OSExec) OutputEnv(ctx context.Context, env []string, name string, args ...
 }
 
 // Run applies the profile in this order: guard, profile, nosync, tmpfs,
-// hygiene, static check. It appends one log record for each result.
+// hygiene, static check (Linux) or inject check (macOS). It appends one log record for each result.
 // It returns an error only for a write failure, or for a skipped or failed
 // action when Strict is set.
 func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, out io.Writer) ([]Result, error) {
@@ -109,14 +109,29 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 		}
 		if o.Hygiene {
 			if persistent {
-				results = append(results, Result{"hygiene", "skipped", persistentReason(c, "systemd units")})
+				what := "systemd units"
+				if o.OS == "macos" {
+					what = "Spotlight indexing"
+				}
+				results = append(results, Result{"hygiene", "skipped", persistentReason(c, what)})
 			} else {
 				results = append(results, applyHygiene(ctx, x, o.OS, manifest))
 			}
 		}
-		// A static program exists only on Linux.
-		if o.Nosync != "off" && o.OS == "linux" {
-			results = append(results, staticCheck(o.CheckBins)...)
+		if o.Nosync != "off" {
+			bins := o.CheckBins
+			switch o.OS {
+			case "linux":
+				if bins == nil {
+					bins = []string{"go", "docker"}
+				}
+				results = append(results, staticCheck(bins)...)
+			case "macos":
+				if bins == nil {
+					bins = []string{"postgres", "mysqld", "redis-server", "python3", "node", "go"}
+				}
+				results = append(results, injectCheck(ctx, x, bins)...)
+			}
 		}
 	}
 
@@ -129,8 +144,9 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 	if o.Strict {
 		for _, r := range results {
 			// Strict fails on a failure, or on a skipped action that the user asked for.
-			// The static check and the fork guard never fail a strict run.
-			if r.Action == "static_check" || r.Action == "fork_guard" {
+			// The static check, the inject check and the fork guard never
+			// fail a strict run.
+			if r.Action == "static_check" || r.Action == "inject_check" || r.Action == "fork_guard" {
 				continue
 			}
 			if r.Result == "skipped" || r.Result == "failed" {

@@ -25,6 +25,11 @@ func newUndercutCmd(version string) *cobra.Command {
 		Short: "Make the job faster: no-sync library, tmpfs, hygiene.",
 		Long: `Make the job faster: no-sync library, tmpfs, hygiene.
 
+On macOS, pit does not insert the library into the job. It writes
+PIT_NOSYNC_LIB, and "pit undercut exec -- COMMAND" starts one program with
+the library. --tmpfs makes a RAM disk, and --hygiene stops Spotlight
+indexing.
+
 Host changes (tmpfs mounts, stopped and masked units) are for a runner that
 ends with the job. pit treats a runner as persistent when it is not in GitHub
 Actions, or when RUNNER_ENVIRONMENT is not github-hosted. On a persistent
@@ -64,6 +69,10 @@ ends with the job, for example an ARC pod.`,
 				CheckBins: bins, AllowFork: fork, Strict: strict, Version: version,
 				AllowPersistent: persistent || os.Getenv("PIT_RUNNER_EPHEMERAL") == "1",
 			}
+			// Without --check-bin, Run uses the list for the target system.
+			if !cmd.Flags().Changed("check-bin") {
+				o.CheckBins = nil
+			}
 			for _, s := range tmpfs {
 				t, err := undercut.ParseTmpfs(s)
 				if err != nil {
@@ -84,7 +93,7 @@ ends with the job, for example an ARC pod.`,
 	f.StringVar(&nosync, "nosync", "skip", "skip, count or off")
 	f.StringArrayVar(&tmpfs, "tmpfs", nil, "mount a tmpfs (a RAM disk on macOS), DIR:SIZE (repeat for more)")
 	f.BoolVar(&hygiene, "hygiene", false, "stop background units of the image")
-	f.StringArrayVar(&bins, "check-bin", []string{"go", "docker"}, "warn when this program is a static binary")
+	f.StringArrayVar(&bins, "check-bin", []string{"go", "docker"}, "warn when this program cannot get the library (repeat for more; macOS default: postgres, mysqld, redis-server, python3, node, go)")
 	f.BoolVar(&fork, "allow-fork", false, "keep the fast profile for pull requests from forks")
 	f.BoolVar(&strict, "strict", false, "exit 1 when an action is skipped or fails")
 	f.BoolVar(&persistent, "allow-persistent", false, "allow host changes (tmpfs, hygiene) and nosync skip on a persistent runner")

@@ -14,8 +14,11 @@ var HygieneUnits = []string{
 }
 
 func applyHygiene(ctx context.Context, x Exec, osName string, manifest string) Result {
+	if osName == "macos" {
+		return applyHygieneMacOS(ctx, x)
+	}
 	if osName != "linux" {
-		return Result{"hygiene", "skipped", "hygiene needs Linux with systemd"}
+		return Result{"hygiene", "skipped", "hygiene needs Linux with systemd, or macOS"}
 	}
 	var active []string
 	for _, u := range HygieneUnits {
@@ -46,4 +49,20 @@ func applyHygiene(ctx context.Context, x Exec, osName string, manifest string) R
 		done = append(done, u)
 	}
 	return Result{"hygiene", "applied", "stopped and masked (until reboot) " + strings.Join(done, ", ")}
+}
+
+// applyHygieneMacOS stops Spotlight indexing. It is the only hygiene action
+// on macOS.
+func applyHygieneMacOS(ctx context.Context, x Exec) Result {
+	out, err := x.Output(ctx, "mdutil", "-s", "/")
+	if err != nil {
+		return Result{"hygiene", "skipped", "cannot read the Spotlight state"}
+	}
+	if !strings.Contains(string(out), "Indexing enabled") {
+		return Result{"hygiene", "applied", "Spotlight indexing is off"}
+	}
+	if err := x.Run(ctx, "sudo", "-n", "mdutil", "-a", "-i", "off"); err != nil {
+		return Result{"hygiene", "skipped", "no root access: sudo -n failed"}
+	}
+	return Result{"hygiene", "applied", "stopped Spotlight indexing"}
 }

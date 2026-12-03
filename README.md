@@ -59,10 +59,17 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   larger than 50 % of the memory. The result shows the device, for example
   `/dev/disk4`. Use `hdiutil detach DEVICE` to remove the RAM disk.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
+  On macOS, it stops Spotlight indexing (`sudo -n mdutil -a -i off`).
 - `--check-bin NAME` (repeat for more). Warns when the program is a static
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
+  On macOS, the inject check warns when pit does not insert the library into
+  the program: a system program, a script with a system interpreter, an
+  `arm64e` program, or a program with the hardened runtime. It also warns for
+  a launcher. The check reads files and runs `codesign -d`. It does not start
+  the program. Default on macOS: `postgres`, `mysqld`, `redis-server`,
+  `python3`, `node` and `go`.
 - `--allow-fork` keeps `fast` for pull requests from forks.
-- `--strict` exits with 1 when an action fails, or when an action that you asked for is skipped. The static-binary warning never fails a strict run.
+- `--strict` exits with 1 when an action fails, or when an action that you asked for is skipped. The static-binary warning and the inject check never fail a strict run.
 - `--allow-persistent` allows host changes on a persistent runner (see below).
 - `--revert` undoes the host changes that pit recorded. It is safe to run it more than once. It does not combine with `--tmpfs`, `--hygiene` or `--allow-persistent`.
 
