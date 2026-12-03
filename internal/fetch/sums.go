@@ -5,6 +5,10 @@ package fetch
 
 // pinnedSums maps "repo/tag/file" to the SHA-256 of the released file.
 var pinnedSums = map[string]string{
-	"runner-probe/v0.1.1/compare.py": "ad0295aebc6e0f707df7c58b4174797c9268f8bd1f8a753af6fc9e9d71ee63bf",
-	"runner-probe/v0.1.1/probe.sh":   "69227bdeb7ef2b467f9ce76b3fae49fb4cc76f563247d648a696f990db1d38fa",
+	"libnosync/v0.1.0/libnosync-glibc-aarch64.so": "ecd6d185ac3903b19d88aced1745dae5b81e8a88f862c482949e459d503f14f3",
+	"libnosync/v0.1.0/libnosync-glibc-x86_64.so":  "bd61ce6079ab67f3ee61679751ba16341f5e058b9ca22a0e14e72e70d06fda44",
+	"libnosync/v0.1.0/libnosync-musl-aarch64.so":  "9a1ec29ab57307f05e3cda93493539f33a152a8f9b45f35a299274788b253272",
+	"libnosync/v0.1.0/libnosync-musl-x86_64.so":   "42cd16469a6fb52a631ae96812423501722b94e53e800b172ca2bf13ce207cc9",
+	"runner-probe/v0.1.1/compare.py":              "ad0295aebc6e0f707df7c58b4174797c9268f8bd1f8a753af6fc9e9d71ee63bf",
+	"runner-probe/v0.1.1/probe.sh":                "69227bdeb7ef2b467f9ce76b3fae49fb4cc76f563247d648a696f990db1d38fa",
 }
