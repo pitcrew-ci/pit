@@ -47,14 +47,34 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 	}
 
 	if o.Profile == "fast" {
-		if o.Nosync != "off" {
-			results = append(results, applyNosync(ctx, c, o, fsRoot, out))
+		persistent := c.Persistent() && !o.AllowPersistent
+		downgraded := false
+		if persistent && o.Nosync == "skip" {
+			// Skip mode can leave a bad cache on a machine that lives after the job.
+			o.Nosync = "count"
+			downgraded = true
 		}
+		if o.Nosync != "off" {
+			r := applyNosync(ctx, c, o, fsRoot, out)
+			if downgraded && r.Result == "applied" {
+				r.Reason += "; persistent runner: mode count, not skip (use --allow-persistent for skip)"
+			}
+			results = append(results, r)
+		}
+		manifest := ManifestPath(c)
 		for _, t := range o.Tmpfs {
-			results = append(results, applyTmpfs(ctx, x, t))
+			if persistent {
+				results = append(results, Result{"tmpfs", "skipped", persistentReason(c, t.Dir)})
+				continue
+			}
+			results = append(results, applyTmpfs(ctx, x, t, manifest))
 		}
 		if o.Hygiene {
-			results = append(results, applyHygiene(ctx, x))
+			if persistent {
+				results = append(results, Result{"hygiene", "skipped", persistentReason(c, "systemd units")})
+			} else {
+				results = append(results, applyHygiene(ctx, x, manifest))
+			}
 		}
 		if o.Nosync != "off" {
 			results = append(results, staticCheck(o.CheckBins)...)
@@ -80,6 +100,14 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 		}
 	}
 	return results, nil
+}
+
+func persistentReason(c ci.Context, what string) string {
+	why := "RUNNER_ENVIRONMENT is not github-hosted"
+	if !c.InActions {
+		why = "not in GitHub Actions"
+	}
+	return "persistent runner (" + why + "): no change to " + what + "; use --allow-persistent"
 }
 
 func kv(k, v string) *commonpb.KeyValue {

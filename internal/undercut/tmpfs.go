@@ -8,12 +8,15 @@ import (
 	"runtime"
 )
 
-func applyTmpfs(ctx context.Context, x Exec, t TmpfsSpec) Result {
+func applyTmpfs(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Result {
 	if runtime.GOOS != "linux" {
 		return Result{"tmpfs", "skipped", "tmpfs needs Linux"}
 	}
 	if err := x.Run(ctx, "sudo", "-n", "mkdir", "-p", t.Dir); err != nil {
 		return Result{"tmpfs", "skipped", "no root access: sudo -n failed for " + t.Dir}
+	}
+	if err := addChange(manifest, Change{changeUmount, t.Dir}); err != nil {
+		return Result{"tmpfs", "failed", "cannot write the revert manifest: " + err.Error()}
 	}
 	opts := fmt.Sprintf("size=%dm,mode=1777", t.SizeMB)
 	if err := x.Run(ctx, "sudo", "-n", "mount", "-t", "tmpfs", "-o", opts, "tmpfs", t.Dir); err != nil {

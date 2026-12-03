@@ -26,6 +26,7 @@ type fakeExec struct {
 	calls    []string
 	failSudo bool
 	active   map[string]bool
+	mounted  map[string]bool
 }
 
 func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
@@ -38,6 +39,12 @@ func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
 			return nil
 		}
 		return errors.New("inactive")
+	}
+	if name == "mountpoint" && len(args) > 0 {
+		if f.mounted[args[len(args)-1]] {
+			return nil
+		}
+		return errors.New("not a mountpoint")
 	}
 	return nil
 }
@@ -238,7 +245,7 @@ func TestTmpfsNeedsSize(t *testing.T) {
 func TestNoSudoSkips(t *testing.T) {
 	setup(t, false)
 	x := &fakeExec{failSudo: true, active: map[string]bool{"man-db.timer": true}}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +258,7 @@ func TestNoSudoSkips(t *testing.T) {
 func TestTmpfsAndHygieneCommands(t *testing.T) {
 	setup(t, false)
 	x := &fakeExec{active: map[string]bool{"man-db.timer": true}}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, Hygiene: true, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +278,7 @@ func TestTmpfsAndHygieneCommands(t *testing.T) {
 func TestStrict(t *testing.T) {
 	setup(t, false)
 	x := &fakeExec{failSudo: true}
-	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}}
+	o := Options{Profile: "fast", Nosync: "off", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
 	if _, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatalf("no strict: %v", err)
 	}
@@ -320,7 +327,7 @@ func TestStaticCheck(t *testing.T) {
 func TestResultsLogged(t *testing.T) {
 	results := setup(t, false)
 	x := &fakeExec{failSudo: true}
-	o := Options{Profile: "fast", Nosync: "skip", Tmpfs: []TmpfsSpec{{"/x", 64}}}
+	o := Options{Profile: "fast", Nosync: "skip", Tmpfs: []TmpfsSpec{{"/x", 64}}, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)

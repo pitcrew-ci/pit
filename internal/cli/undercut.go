@@ -17,12 +17,37 @@ func newUndercutCmd(version string) *cobra.Command {
 		tmpfs, bins     []string
 		hygiene, fork   bool
 		strict          bool
+		persistent      bool
+		revert          bool
 	)
 	cmd := &cobra.Command{
 		Use:   "undercut",
 		Short: "Make the job faster: no-sync library, tmpfs, hygiene.",
-		Args:  noArgs,
+		Long: `Make the job faster: no-sync library, tmpfs, hygiene.
+
+Host changes (tmpfs mounts, stopped and masked units) are for a runner that
+ends with the job. pit treats a runner as persistent when it is not in GitHub
+Actions, or when RUNNER_ENVIRONMENT is not github-hosted. On a persistent
+runner, pit refuses the host changes unless you give --allow-persistent, and
+it uses the nosync mode count in place of skip. The nosync library changes
+only the environment of the job, so it stays on.
+
+pit records each host change in the revert manifest (undercut-revert.json)
+in the results folder. Run pit undercut --revert to undo the changes. It is
+safe to run it more than once.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if revert {
+				if hygiene || len(tmpfs) > 0 || persistent {
+					return usageErr(fmt.Errorf("--revert does not combine with --hygiene, --tmpfs or --allow-persistent"))
+				}
+				c := ci.Detect(os.Getenv)
+				res, err := undercut.Revert(cmd.Context(), c, version, undercut.OSExec{})
+				for _, r := range res {
+					fmt.Fprintf(cmd.ErrOrStderr(), "pit undercut: %s %s: %s\n", r.Action, r.Result, r.Reason)
+				}
+				return err
+			}
 			if profile != "fast" && profile != "durable" {
 				return usageErr(fmt.Errorf("--profile must be fast or durable"))
 			}
@@ -32,6 +57,7 @@ func newUndercutCmd(version string) *cobra.Command {
 			o := undercut.Options{
 				Profile: profile, Nosync: nosync, Hygiene: hygiene,
 				CheckBins: bins, AllowFork: fork, Strict: strict, Version: version,
+				AllowPersistent: persistent,
 			}
 			for _, s := range tmpfs {
 				t, err := undercut.ParseTmpfs(s)
@@ -56,5 +82,7 @@ func newUndercutCmd(version string) *cobra.Command {
 	f.StringArrayVar(&bins, "check-bin", []string{"go", "docker"}, "warn when this program is a static binary")
 	f.BoolVar(&fork, "allow-fork", false, "keep the fast profile for pull requests from forks")
 	f.BoolVar(&strict, "strict", false, "exit 1 when an action is skipped or fails")
+	f.BoolVar(&persistent, "allow-persistent", false, "allow host changes (tmpfs, hygiene) and nosync skip on a persistent runner")
+	f.BoolVar(&revert, "revert", false, "undo the host changes that pit recorded (safe to repeat)")
 	return cmd
 }

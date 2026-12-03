@@ -14,7 +14,7 @@ var HygieneUnits = []string{
 	"plocate-updatedb.timer", "snapd.service", "unattended-upgrades.service",
 }
 
-func applyHygiene(ctx context.Context, x Exec) Result {
+func applyHygiene(ctx context.Context, x Exec, manifest string) Result {
 	if runtime.GOOS != "linux" {
 		return Result{"hygiene", "skipped", "hygiene needs Linux with systemd"}
 	}
@@ -34,6 +34,9 @@ func applyHygiene(ctx context.Context, x Exec) Result {
 				return Result{"hygiene", "skipped", "no root access: sudo -n failed"}
 			}
 			return Result{"hygiene", "failed", "could not stop " + u}
+		}
+		if err := addChange(manifest, Change{changeUnmask, u}); err != nil {
+			return Result{"hygiene", "failed", "cannot write the revert manifest: " + err.Error()}
 		}
 		if err := x.Run(ctx, "sudo", "-n", "systemctl", "mask", u); err != nil {
 			return Result{"hygiene", "failed", "could not mask " + u}

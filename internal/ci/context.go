@@ -24,6 +24,8 @@ type Context struct {
 	RunnerTemp  string
 	OS          string
 	Arch        string
+	// RunnerEnvironment is RUNNER_ENVIRONMENT: github-hosted or self-hosted.
+	RunnerEnvironment string
 }
 
 // Detect reads CI context from the given environment lookup function.
@@ -32,22 +34,31 @@ func Detect(getenv func(string) string) Context {
 		getenv = os.Getenv
 	}
 	return Context{
-		InActions:   getenv("GITHUB_ACTIONS") == "true",
-		EnvFile:     getenv("GITHUB_ENV"),
-		PathFile:    getenv("GITHUB_PATH"),
-		SummaryFile: getenv("GITHUB_STEP_SUMMARY"),
-		EventName:   getenv("GITHUB_EVENT_NAME"),
-		EventPath:   getenv("GITHUB_EVENT_PATH"),
-		Repository:  getenv("GITHUB_REPOSITORY"),
-		RunID:       getenv("GITHUB_RUN_ID"),
-		RunAttempt:  getenv("GITHUB_RUN_ATTEMPT"),
-		Job:         getenv("GITHUB_JOB"),
-		Workflow:    getenv("GITHUB_WORKFLOW"),
-		SHA:         getenv("GITHUB_SHA"),
-		RunnerTemp:  getenv("RUNNER_TEMP"),
-		OS:          getenv("RUNNER_OS"),
-		Arch:        getenv("RUNNER_ARCH"),
+		InActions:         getenv("GITHUB_ACTIONS") == "true",
+		EnvFile:           getenv("GITHUB_ENV"),
+		PathFile:          getenv("GITHUB_PATH"),
+		SummaryFile:       getenv("GITHUB_STEP_SUMMARY"),
+		EventName:         getenv("GITHUB_EVENT_NAME"),
+		EventPath:         getenv("GITHUB_EVENT_PATH"),
+		Repository:        getenv("GITHUB_REPOSITORY"),
+		RunID:             getenv("GITHUB_RUN_ID"),
+		RunAttempt:        getenv("GITHUB_RUN_ATTEMPT"),
+		Job:               getenv("GITHUB_JOB"),
+		Workflow:          getenv("GITHUB_WORKFLOW"),
+		SHA:               getenv("GITHUB_SHA"),
+		RunnerTemp:        getenv("RUNNER_TEMP"),
+		OS:                getenv("RUNNER_OS"),
+		Arch:              getenv("RUNNER_ARCH"),
+		RunnerEnvironment: getenv("RUNNER_ENVIRONMENT"),
 	}
+}
+
+// Persistent reports whether the runner can live after the job. It is false
+// only in GitHub Actions on a runner with RUNNER_ENVIRONMENT=github-hosted.
+// Outside GitHub Actions, and when the variable is unset, it is true (the
+// safe answer): pit cannot know that the machine ends with the job.
+func (c Context) Persistent() bool {
+	return !c.InActions || c.RunnerEnvironment != "github-hosted"
 }
 
 // ResultsDir returns the folder path where pit stores OTLP results.

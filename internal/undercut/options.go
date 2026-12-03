@@ -19,7 +19,9 @@ type Options struct {
 	CheckBins []string
 	AllowFork bool
 	Strict    bool
-	Version   string // the pit version, for the OTLP resource
+	// AllowPersistent allows host changes on a runner that can live after the job.
+	AllowPersistent bool
+	Version         string // the pit version, for the OTLP resource
 }
 
 // TmpfsSpec is one tmpfs mount request.

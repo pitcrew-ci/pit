@@ -37,6 +37,22 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
 - `--allow-fork` keeps `fast` for pull requests from forks.
 - `--strict` exits with 1 when an action fails, or when an action that you asked for is skipped. The static-binary warning never fails a strict run.
+- `--allow-persistent` allows host changes on a persistent runner (see below).
+- `--revert` undoes the host changes that pit recorded. It is safe to run it more than once. It does not combine with `--tmpfs`, `--hygiene` or `--allow-persistent`.
+
+Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a usage error.
+
+#### Persistent runners
+
+Host changes (`--tmpfs` mounts, `--hygiene` stop and mask of units) stay after the job. On a runner that lives after the job, they change all later jobs.
+pit treats a runner as persistent when it is not in GitHub Actions, or when `RUNNER_ENVIRONMENT` is not `github-hosted`. When the variable is unset, pit also treats the runner as persistent.
+
+On a persistent runner and without `--allow-persistent`:
+
+- pit skips `--tmpfs` and `--hygiene` and records a skipped action with the reason.
+- pit uses the `--nosync` mode `count` in place of `skip`. A crash with skip mode can leave a bad local cache. The nosync library changes only the environment of the job, so it stays on.
+
+pit records each host change in `undercut-revert.json` in the results folder, before it makes the change. Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. A failed revert step stays in the manifest for the next run. An unmount of a directory that is not mounted is skipped.
 
 ### pit telemetry
 

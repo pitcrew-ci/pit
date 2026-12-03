@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"bytes"
+	"testing"
+)
+
+func runRoot(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	root := NewRoot("test")
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String() + errOut.String(), err
+}
+
+func TestUndercutRevertWithoutManifest(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	t.Setenv("GITHUB_ACTIONS", "")
+	out, err := runRoot(t, "undercut", "--revert")
+	if err != nil {
+		t.Fatalf("err = %v, out = %s", err, out)
+	}
+}
+
+func TestUndercutRevertRejectsOtherActions(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	_, err := runRoot(t, "undercut", "--revert", "--hygiene")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err = %v, want exit code 2", err)
+	}
+	_, err = runRoot(t, "undercut", "--revert", "--tmpfs", "/x:1g")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err = %v, want exit code 2", err)
+	}
+}
+
+func TestUndercutHelpNamesPersistentFlag(t *testing.T) {
+	out, err := runRoot(t, "undercut", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--allow-persistent", "--revert"} {
+		if !bytes.Contains([]byte(out), []byte(want)) {
+			t.Errorf("help lacks %s", want)
+		}
+	}
+}
