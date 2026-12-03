@@ -16,10 +16,11 @@ func sectorsBatch(psi bool) []otlpout.Batch {
 	s := time.Unix(100, 0)
 	mk := func(i int, cpu float64, rd, wr uint64, avail uint64) sectors.Sample {
 		x := sectors.Sample{
-			Time: s.Add(time.Duration(i) * 5 * time.Second),
-			CPU:  sectors.CPU{User: cpu, System: cpu / 2, IOWait: cpu / 10},
-			Disk: sectors.Disk{ReadBytes: rd, WriteBytes: wr},
-			Mem:  sectors.Mem{Available: avail},
+			Time:    s.Add(time.Duration(i) * 5 * time.Second),
+			CPU:     sectors.CPU{User: cpu, System: cpu / 2, IOWait: cpu / 10},
+			Disk:    sectors.Disk{ReadBytes: rd, WriteBytes: wr},
+			Mem:     sectors.Mem{Available: avail},
+			HasDisk: true, HasMem: true,
 		}
 		if psi {
 			x.PSI = map[string]sectors.PSI{

@@ -100,8 +100,18 @@ func runSectors(cmd *cobra.Command, version, name string, interval time.Duration
 	if runErr != nil {
 		warn("%s", ci.Scrub(runErr.Error(), os.Getenv))
 	}
-	res.Phases = sectors.Phases(res.Start, res.End, sectors.ReadMarks(marks))
-	if err := otlpout.Append(ci.ResultsFile(c, os.Getenv), sectors.Batch(c, version, res)); err != nil {
+	var batch otlpout.Batch
+	if runErr != nil {
+		batch = sectors.ErrorBatch(c, version, res, ci.Scrub(runErr.Error(), os.Getenv))
+	} else {
+		ms, capped := sectors.ReadMarksCapped(marks)
+		if capped {
+			warn("too many marks: kept the first %d, and read at most %d bytes", sectors.MaxMarks, sectors.MaxMarkFile)
+		}
+		res.Phases = sectors.Phases(res.Start, res.End, ms)
+		batch = sectors.Batch(c, version, res)
+	}
+	if err := otlpout.Append(ci.ResultsFile(c, os.Getenv), batch); err != nil {
 		warn("cannot write the results: %s", ci.Scrub(err.Error(), os.Getenv))
 	}
 	if res.ExitCode != 0 {

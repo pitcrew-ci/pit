@@ -188,3 +188,14 @@ groups:
     attributes:
       - ref: pitcrew.sectors.step
         requirement_level: required
+
+  - id: event.pitcrew.sectors.error
+    type: event
+    name: pitcrew.sectors.error
+    stability: development
+    brief: Records that the command of a step did not start. The body holds a short reason.
+    attributes:
+      - ref: pitcrew.sectors.step
+        requirement_level: required
+      - ref: pitcrew.sectors.exit_code
+        requirement_level: required

@@ -9,6 +9,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -107,5 +108,33 @@ func TestNoSampler(t *testing.T) {
 	r, _, err := run(t, Options{Argv: []string{"true"}, Interval: time.Millisecond})
 	if err != nil || len(r.Samples) != 0 {
 		t.Fatalf("samples %d err %v", len(r.Samples), err)
+	}
+}
+
+func TestForwardGroup(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	r, _, err := run(t, Options{
+		Argv: sh(`sleep 30 & echo $! > ` + pidFile + `; wait`),
+		Started: func() {
+			time.Sleep(300 * time.Millisecond)
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		},
+	})
+	if err != nil || r.ExitCode != 143 {
+		t.Fatalf("code %d err %v", r.ExitCode, err)
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	dead := false
+	for i := 0; i < 50 && !dead; i++ {
+		dead = syscall.Kill(pid, 0) != nil
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !dead {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatal("grandchild still alive")
 	}
 }

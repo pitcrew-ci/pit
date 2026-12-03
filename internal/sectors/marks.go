@@ -5,6 +5,7 @@ package sectors
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -39,16 +40,33 @@ func CleanName(s string) string {
 	return s
 }
 
+// Limits of the marks. A script that marks in a loop must not make an
+// unbounded results file.
+const (
+	MaxMarks    = 1000
+	MaxMarkFile = 1 << 20
+)
+
 // ReadMarks reads a marks file. It skips bad lines. A missing file gives no marks.
 func ReadMarks(path string) []Mark {
+	m, _ := ReadMarksCapped(path)
+	return m
+}
+
+// ReadMarksCapped is ReadMarks with the limits MaxMarks and MaxMarkFile.
+// capped is true when it dropped data because of a limit.
+func ReadMarksCapped(path string) (out []Mark, capped bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer f.Close()
-	var out []Mark
-	sc := bufio.NewScanner(f)
+	lr := &io.LimitedReader{R: f, N: MaxMarkFile + 1}
+	sc := bufio.NewScanner(lr)
 	for sc.Scan() {
+		if len(out) >= MaxMarks {
+			return out, true
+		}
 		ns, name, ok := strings.Cut(sc.Text(), " ")
 		if !ok {
 			continue
@@ -60,7 +78,7 @@ func ReadMarks(path string) []Mark {
 		}
 		out = append(out, Mark{Time: time.Unix(0, n), Name: name})
 	}
-	return out
+	return out, lr.N <= 0
 }
 
 // AppendMark adds one mark line to the file at path.

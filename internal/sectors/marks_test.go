@@ -60,3 +60,25 @@ func TestPhasesNoMarks(t *testing.T) {
 		t.Fatal("want nil")
 	}
 }
+
+func TestMarksCapped(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m")
+	var sb strings.Builder
+	for i := 0; i < MaxMarks+50; i++ {
+		sb.WriteString("1000000000 m\n")
+	}
+	os.WriteFile(p, []byte(sb.String()), 0o600)
+	got, capped := ReadMarksCapped(p)
+	if len(got) != MaxMarks || !capped {
+		t.Fatalf("got %d capped %v", len(got), capped)
+	}
+	big := strings.Repeat("1000000000 x\n", MaxMarkFile/13+100)
+	os.WriteFile(p, []byte(big), 0o600)
+	if _, capped := ReadMarksCapped(p); !capped {
+		t.Fatal("big file not capped")
+	}
+	os.WriteFile(p, []byte("1000000000 a\n"), 0o600)
+	if _, capped := ReadMarksCapped(p); capped {
+		t.Fatal("small file capped")
+	}
+}

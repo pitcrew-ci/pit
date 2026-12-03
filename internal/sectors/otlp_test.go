@@ -26,8 +26,8 @@ func result(exit int) StepResult {
 			{"b", s.Add(4 * time.Second), s.Add(10 * time.Second)},
 		},
 		Samples: []Sample{
-			{Time: s, CPU: CPU{User: 1.0}, Mem: Mem{Available: 100}},
-			{Time: s.Add(10 * time.Second), CPU: CPU{User: 3.5}, Mem: Mem{Available: 50}},
+			{Time: s, CPU: CPU{User: 1.0}, Mem: Mem{Available: 100}, HasMem: true},
+			{Time: s.Add(10 * time.Second), CPU: CPU{User: 3.5}, Mem: Mem{Available: 50}, HasMem: true},
 		},
 	}
 }
@@ -122,5 +122,29 @@ func TestBatchRoundTrip(t *testing.T) {
 		if !proto.Equal(metrics[i], b.Metrics[i]) {
 			t.Fatalf("metric %d differs: %v vs %v", i, metrics[i], b.Metrics[i])
 		}
+	}
+}
+
+func TestBatchNoDiskNoMem(t *testing.T) {
+	r := result(0)
+	for i := range r.Samples {
+		r.Samples[i].Mem, r.Samples[i].HasMem = Mem{}, false
+	}
+	b := Batch(ci.Context{}, "dev", r)
+	for _, n := range []string{semconv.PitcrewSectorsDiskIo, semconv.PitcrewSectorsDiskBusyTime, semconv.PitcrewSectorsMemoryAvailable, semconv.PitcrewSectorsMemoryDirty} {
+		if findMetric(b, n) != nil {
+			t.Fatalf("metric %s without data", n)
+		}
+	}
+	if findMetric(b, semconv.PitcrewSectorsCpuTime) == nil {
+		t.Fatal("cpu metric lost")
+	}
+}
+
+func TestErrorBatch(t *testing.T) {
+	r := result(127)
+	b := ErrorBatch(ci.Context{}, "dev", r, "cannot start x")
+	if len(b.Spans) != 0 || len(b.Metrics) != 0 || len(b.Logs) != 1 || b.Logs[0].EventName != semconv.PitcrewSectorsError {
+		t.Fatalf("batch %+v", b)
 	}
 }

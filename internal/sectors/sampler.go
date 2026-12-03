@@ -17,6 +17,8 @@ type Sample struct {
 	PSI  map[string]PSI
 	Disk Disk
 	Mem  Mem
+	// HasDisk and HasMem are false when the kernel gives no such values.
+	HasDisk, HasMem bool
 }
 
 // Sampler reads the counter files below two root folders.
@@ -67,11 +69,14 @@ func (s Sampler) Read(now time.Time) (Sample, error) {
 		out.PSI[r] = p
 	}
 	if data, err := os.ReadFile(filepath.Join(s.ProcRoot, "diskstats")); err == nil {
-		out.Disk = ParseDiskstats(data, s.wholeDisks())
+		if whole := s.wholeDisks(); len(whole) > 0 {
+			out.Disk = ParseDiskstats(data, whole)
+			out.HasDisk = true
+		}
 	}
 	if data, err := os.ReadFile(filepath.Join(s.ProcRoot, "meminfo")); err == nil {
 		if m, err := ParseMeminfo(data); err == nil {
-			out.Mem = m
+			out.Mem, out.HasMem = m, true
 		}
 	}
 	return out, nil

@@ -44,7 +44,7 @@ func Run(ctx context.Context, o Options) (StepResult, error) {
 	res.Program = filepath.Base(o.Argv[0])
 	res.Name = o.Name
 	if res.Name == "" {
-		res.Name = res.Program
+		res.Name = CleanName(res.Program)
 	}
 
 	cmd := exec.Command(o.Argv[0], o.Argv[1:]...)
@@ -60,19 +60,20 @@ func Run(ctx context.Context, o Options) (StepResult, error) {
 	if f, ok := o.Stdin.(*os.File); ok {
 		tty = isTerminal(f)
 	}
-	sigs := newForwarder(tty)
+	sigs := newForwarder(tty, cmd)
 	defer sigs.stop()
 
+	// The first sample has the time of the start, so no counter point is
+	// older than its start time.
+	res.Start = time.Now()
 	var series Series
 	sampling := o.Sampler != nil
 	if sampling {
 		series = Series{Max: MaxPoints, Stride: 1}
-		if s, err := o.Sampler.Read(time.Now()); err == nil {
+		if s, err := o.Sampler.Read(res.Start); err == nil {
 			series.Add(s)
 		}
 	}
-
-	res.Start = time.Now()
 	if err := cmd.Start(); err != nil {
 		res.End = time.Now()
 		res.ExitCode = 126

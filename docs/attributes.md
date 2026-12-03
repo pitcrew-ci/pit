@@ -46,6 +46,7 @@
 | --- | --- | --- |
 | `pitcrew.doctor.finding` | development | Records a finding from a telemetry doctor check. |
 | `pitcrew.nosync.verdict` | development | Records what skip mode saves at most, from the calls that count mode measured. |
+| `pitcrew.sectors.error` | development | Records that the command of a step did not start. The body holds a short reason. |
 | `pitcrew.telemetry.error` | development | Records that the telemetry command failed. The body holds a short reason. |
 | `pitcrew.telemetry.snapshot` | development | Records a runner telemetry snapshot from the probe. |
 | `pitcrew.undercut.action` | development | Records the outcome of a single undercut action. |

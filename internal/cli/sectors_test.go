@@ -173,3 +173,18 @@ func TestSectorsPhases(t *testing.T) {
 }
 
 func errorsAs(err error, target **ExitError) bool { return errors.As(err, target) }
+
+func TestNotFoundWritesEventOnly(t *testing.T) {
+	dir := sectorsDir(t)
+	err, _, _ := runPit(t, "sectors", "--no-sample", "--", "pit-no-such-command-xyz")
+	if ExitCode(err) != 127 {
+		t.Fatalf("code %d", ExitCode(err))
+	}
+	if sp := spansOf(t, dir); len(sp) != 0 {
+		t.Fatalf("spans %+v", sp)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "results.otlp.jsonl"))
+	if !strings.Contains(string(data), "pitcrew.sectors.error") {
+		t.Fatalf("no error event: %s", data)
+	}
+}

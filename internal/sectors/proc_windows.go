@@ -4,13 +4,14 @@ package sectors
 
 import (
 	"os"
+	"os/exec"
 	"os/signal"
 )
 
 type forwarder struct{}
 
 // newForwarder ignores the interrupt while the child runs. There is no forwarding.
-func newForwarder(bool) *forwarder {
+func newForwarder(_ bool, _ *exec.Cmd) *forwarder {
 	signal.Ignore(os.Interrupt)
 	return &forwarder{}
 }

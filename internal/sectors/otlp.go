@@ -11,6 +11,7 @@ import (
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 	"github.com/pitcrew-ci/pit/internal/semconv"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
@@ -135,10 +136,16 @@ func metrics(r StepResult) []*metricspb.Metric {
 	gauge := func(name string, f func(Sample) float64) {
 		var dps []*metricspb.NumberDataPoint
 		for _, s := range r.Samples {
+			if !s.HasMem {
+				continue
+			}
 			dps = append(dps, &metricspb.NumberDataPoint{
 				Attributes: []*commonpb.KeyValue{step}, TimeUnixNano: nano(s.Time),
 				Value: &metricspb.NumberDataPoint_AsInt{AsInt: int64(f(s))},
 			})
+		}
+		if len(dps) == 0 {
+			return
 		}
 		out = append(out, &metricspb.Metric{Name: name, Unit: "By", Data: &metricspb.Metric_Gauge{
 			Gauge: &metricspb.Gauge{DataPoints: dps}}})
@@ -146,6 +153,9 @@ func metrics(r StepResult) []*metricspb.Metric {
 
 	always := func(f func(Sample) float64) func(Sample) (float64, bool) {
 		return func(s Sample) (float64, bool) { return f(s), true }
+	}
+	disk := func(f func(Disk) float64) func(Sample) (float64, bool) {
+		return func(s Sample) (float64, bool) { return f(s.Disk), s.HasDisk }
 	}
 	cpuModes := []struct {
 		mode string
@@ -190,11 +200,11 @@ func metrics(r StepResult) []*metricspb.Metric {
 	counter(semconv.PitcrewSectorsPsiStallTime, "s", false, psiDefs)
 
 	counter(semconv.PitcrewSectorsDiskIo, "By", true, []seriesDef{
-		{attrs: []*commonpb.KeyValue{sKV(semconv.PitcrewSectorsDiskDirection, "read")}, get: always(func(s Sample) float64 { return float64(s.Disk.ReadBytes) })},
-		{attrs: []*commonpb.KeyValue{sKV(semconv.PitcrewSectorsDiskDirection, "write")}, get: always(func(s Sample) float64 { return float64(s.Disk.WriteBytes) })},
+		{attrs: []*commonpb.KeyValue{sKV(semconv.PitcrewSectorsDiskDirection, "read")}, get: disk(func(d Disk) float64 { return float64(d.ReadBytes) })},
+		{attrs: []*commonpb.KeyValue{sKV(semconv.PitcrewSectorsDiskDirection, "write")}, get: disk(func(d Disk) float64 { return float64(d.WriteBytes) })},
 	})
 	counter(semconv.PitcrewSectorsDiskBusyTime, "s", false, []seriesDef{
-		{get: always(func(s Sample) float64 { return s.Disk.BusySeconds })},
+		{get: disk(func(d Disk) float64 { return d.BusySeconds })},
 	})
 	gauge(semconv.PitcrewSectorsMemoryAvailable, func(s Sample) float64 { return float64(s.Mem.Available) })
 	gauge(semconv.PitcrewSectorsMemoryDirty, func(s Sample) float64 { return float64(s.Mem.Dirty) })
@@ -202,4 +212,25 @@ func metrics(r StepResult) []*metricspb.Metric {
 
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// ErrorBatch builds the signals for a command that did not start. It has one
+// error event and no span.
+func ErrorBatch(c ci.Context, version string, r StepResult, reason string) otlpout.Batch {
+	now := nano(r.End)
+	return otlpout.Batch{
+		Resource: otlpout.NewResource(c, version),
+		Scope:    Scope,
+		Logs: []*logspb.LogRecord{{
+			TimeUnixNano: now, ObservedTimeUnixNano: now,
+			SeverityNumber: logspb.SeverityNumber_SEVERITY_NUMBER_ERROR, SeverityText: "ERROR",
+			EventName: semconv.PitcrewSectorsError,
+			Body:      &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: reason}},
+			Attributes: []*commonpb.KeyValue{
+				sKV(semconv.PitcrewSectorsStep, r.Name),
+				iKV(semconv.PitcrewSectorsExitCode, int64(r.ExitCode)),
+				sKV("process.executable.name", r.Program),
+			},
+		}},
+	}
 }

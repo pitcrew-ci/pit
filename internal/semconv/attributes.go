@@ -73,6 +73,8 @@ const (
 	PitcrewDoctorFinding = "pitcrew.doctor.finding"
 	// Records what skip mode saves at most, from the calls that count mode measured.
 	PitcrewNosyncVerdict = "pitcrew.nosync.verdict"
+	// Records that the command of a step did not start. The body holds a short reason.
+	PitcrewSectorsError = "pitcrew.sectors.error"
 	// Records that the telemetry command failed. The body holds a short reason.
 	PitcrewTelemetryError = "pitcrew.telemetry.error"
 	// Records a runner telemetry snapshot from the probe.
