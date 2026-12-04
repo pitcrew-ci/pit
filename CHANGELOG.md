@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 (not released)
+
+### Features
+
+- `pit undercut stable-mtime [DIR]` sets a stable modification time on each
+  file of a checkout, so that `go test` uses its cache after a new checkout.
+  The default mode `--time blob` makes the time from the git blob id of the
+  file. The mode `--time fixed` gives each file the same time and can make
+  `go test` report an old result when a test data file changes and keeps its
+  size. The command is opt-in. Measured on `ubuntu-24.04` with a warm
+  `GOCACHE`: `go test ./...` of cli/cli -87 %, of gotify/server -61 %. The
+  command took 35 to 45 ms, and `git status` showed no change.
+
 ## 0.3.2 (not released)
 
 ### Fixes

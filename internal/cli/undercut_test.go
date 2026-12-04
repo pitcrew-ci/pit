@@ -5,9 +5,13 @@ package cli
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pitcrew-ci/pit/internal/otlpout"
+	"github.com/pitcrew-ci/pit/internal/semconv"
 )
 
 func runRoot(t *testing.T, args ...string) (string, error) {
@@ -121,5 +125,111 @@ func TestUndercutExecFolder(t *testing.T) {
 	t.Setenv("PIT_DIR", t.TempDir())
 	if _, err := runRoot(t, "undercut", "exec", "--", t.TempDir()); err == nil || ExitCode(err) != 126 {
 		t.Fatalf("err = %v, want exit code 126", err)
+	}
+}
+
+func stableDir(t *testing.T) (dir, file string) {
+	t.Helper()
+	dir = t.TempDir()
+	file = filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir, file
+}
+
+func TestStableMtimeFixedDir(t *testing.T) {
+	results := t.TempDir()
+	t.Setenv("PIT_DIR", results)
+	dir, file := stableDir(t)
+	out, err := runRoot(t, "undercut", "stable-mtime", "--time", "fixed", dir)
+	if err != nil {
+		t.Fatalf("err = %v, out = %s", err, out)
+	}
+	for _, want := range []string{
+		"stable_mtime warning: --time fixed",
+		"stable_mtime applied: fixed: 1 files and 1 folders in ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("out lacks %q: %s", want, out)
+		}
+	}
+	fi, serr := os.Stat(file)
+	if serr != nil || fi.ModTime().Unix() != 946684800 {
+		t.Fatalf("mtime = %v, err = %v", fi, serr)
+	}
+	bs, _, rerr := otlpout.ReadFile(filepath.Join(results, "results.otlp.jsonl"))
+	if rerr != nil || len(bs) != 1 || len(bs[0].Logs) != 1 {
+		t.Fatalf("records: %v %+v", rerr, bs)
+	}
+	lg := bs[0].Logs[0]
+	if lg.EventName != semconv.PitcrewUndercutEvent {
+		t.Errorf("event = %q", lg.EventName)
+	}
+	found := false
+	for _, a := range lg.Attributes {
+		if a.Key == semconv.PitcrewUndercutAction && a.Value.GetStringValue() == "stable_mtime" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no action stable_mtime in %+v", lg.Attributes)
+	}
+}
+
+func TestStableMtimeDefaultsToWorkspace(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	dir, file := stableDir(t)
+	t.Setenv("GITHUB_WORKSPACE", dir)
+	out, err := runRoot(t, "undercut", "stable-mtime", "--time", "fixed")
+	if err != nil {
+		t.Fatalf("err = %v, out = %s", err, out)
+	}
+	fi, serr := os.Stat(file)
+	if serr != nil || fi.ModTime().Unix() != 946684800 {
+		t.Fatalf("mtime = %v, err = %v", fi, serr)
+	}
+}
+
+func TestStableMtimeEmptyDir(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	dir := t.TempDir()
+	out, err := runRoot(t, "undercut", "stable-mtime", "--time", "fixed", dir)
+	want := "stable_mtime skipped: " + dir + " is empty; run this step after the checkout"
+	if err != nil || !strings.Contains(out, want) {
+		t.Fatalf("err = %v, out = %s", err, out)
+	}
+	_, err = runRoot(t, "undercut", "stable-mtime", "--time", "fixed", "--strict", dir)
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("strict: err = %v, want exit code 1", err)
+	}
+}
+
+func TestStableMtimeBlobNotGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not in PATH")
+	}
+	t.Setenv("PIT_DIR", t.TempDir())
+	dir, file := stableDir(t)
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	before, _ := os.Stat(file)
+	out, err := runRoot(t, "undercut", "stable-mtime", dir)
+	if err != nil || !strings.Contains(out, "stable_mtime skipped: blob mode needs a git work tree") {
+		t.Fatalf("err = %v, out = %s", err, out)
+	}
+	after, _ := os.Stat(file)
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("mtime changed: %v to %v", before.ModTime(), after.ModTime())
+	}
+}
+
+func TestStableMtimeUsage(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	dir, _ := stableDir(t)
+	if _, err := runRoot(t, "undercut", "stable-mtime", "--time", "commit", dir); ExitCode(err) != 2 {
+		t.Errorf("bad --time: err = %v, want exit code 2", err)
+	}
+	if _, err := runRoot(t, "undercut", "stable-mtime", dir, dir); ExitCode(err) != 2 {
+		t.Errorf("two arguments: err = %v, want exit code 2", err)
 	}
 }

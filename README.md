@@ -176,6 +176,47 @@ they are not set. Then pit replaces itself with the program.
 Exit codes: the exit code of the program, 127 when the program is not found,
 126 when pit cannot start it, 2 when there is no command.
 
+#### pit undercut stable-mtime
+
+Sets a stable modification time on each file of a checkout. `go test` then
+uses its cache after a new checkout.
+
+```sh
+pit undercut stable-mtime            # the folder GITHUB_WORKSPACE, mode blob
+pit undercut stable-mtime --time fixed ./src
+```
+
+`go test` records the size and the modification time of each file that a
+test opens. A new checkout gives each file a new time, so `go test` runs the
+packages again. Run this command after the checkout and before `go test`.
+The job must also restore the Go build cache (`GOCACHE`).
+
+- `--time blob` (default). Each file that git tracks gets 2000-01-01 plus a
+  number of seconds from its git blob id. A file with new content gets a new
+  time. A file that git does not track keeps its time. pit reads the ids
+  with one `git ls-files -s -z` call. It reads no file content.
+- `--time fixed`. Each file gets 2000-01-01. `go test` can report an old
+  result when a test data file changes and keeps its size. pit prints a
+  warning line in this mode.
+- Each folder gets 2000-01-01. pit does not go into a `.git` folder.
+- `DIR` is `GITHUB_WORKSPACE` by default, and the current folder when that
+  variable is empty.
+- When `DIR` is empty, or when git cannot read the index in the mode `blob`,
+  pit prints a skip line and exits with 0. `--strict` makes that exit 1.
+- The command makes no host change and needs no root. It works on a
+  persistent runner. There is no revert: a new checkout gives new times.
+
+Measured with a warm `GOCACHE` and a new checkout on `ubuntu-24.04`:
+`go test ./...` of cli/cli took 87 % less time, and of gotify/server 61 %
+less. The command took 35 to 45 ms. `git status` showed no change after it.
+The gain depends on the project. A project with no test that reads a file
+gets no gain.
+
+Limits: a tool that compares file times (`make`, for example) sees the new
+times. Files in a git submodule keep their times in the mode `blob`. The
+command is not measured on macOS and on Windows. On Windows, pit does not
+change a link.
+
 #### Persistent runners
 
 Host changes stay after the job: on Linux the `--tmpfs` mounts and the `--hygiene` stop and mask of units, on macOS the RAM disks and the Spotlight setting. On a runner that lives after the job, they change all later jobs.
@@ -472,6 +513,9 @@ a failure with `--strict` or a failure of `export`, 2 for a usage error.
 - Fork guard. For a pull request from a fork, `fast` becomes `durable`,
   and pit writes a WARN log record. Use `--allow-fork` to change this.
 - CI only. Never use the settings of `pit garage` or `pit undercut` in production.
+- `pit undercut stable-mtime --time fixed` can make `go test` report an old
+  result when a test data file changes and keeps its size. The default mode
+  `blob` does not have this risk for files that git tracks.
 - Downloads are pinned by tag and checked against `SHA256SUMS`. If a sum
   does not match, pit deletes the file, never loads it, and writes an ERROR log record.
 - pit never writes `/etc/ld.so.preload`. It never records secrets, host

@@ -75,6 +75,10 @@ groups:
               value: revert_spotlight
               brief: Start Spotlight indexing again on a volume where pit stopped it.
               stability: development
+            - id: stable_mtime
+              value: stable_mtime
+              brief: Stable file times for the Go test cache.
+              stability: development
         stability: development
         brief: Undercut action name.
         examples: ["nosync"]
