@@ -125,8 +125,8 @@ fi
 echo "go test without the filter fails, as expected"
 
 echo "== root: mode root"
-# sudo -E keeps PIT_DIR and the permit. sudo works in the tree only in
-# the mode root.
+# sudo -E keeps PIT_DIR and the permit. As root, sudo also works under
+# NO_NEW_PRIVS. The word "root" in the applied line shows the mode root.
 # shellcheck disable=SC2016,SC2024 # $1 expands in the inner shell; this user writes the output file.
 sudo -E "$pit" undercut exec --seccomp -- sh -c 'sudo true && "$1"' sh "$probe" >"$work/root.out" 2>&1 ||
 	{

@@ -125,7 +125,8 @@ Exit codes: the exit code of the program; 127 when the program is not found;
 				fmt.Fprintf(errOut, "pit undercut exec: %s: %s\n", r.Result, r.Reason)
 			}
 			if stop {
-				return &ExitError{Code: 126, Err: errors.New(plan.Results[len(plan.Results)-1].Reason)}
+				// The loop above printed the reason. Silent stops a second print.
+				return &ExitError{Code: 126, Err: errors.New(plan.Results[len(plan.Results)-1].Reason), Silent: true}
 			}
 			if err := execve(plan.Path, plan.Argv, plan.Env); err != nil {
 				err = fmt.Errorf("cannot start %s: %w", plan.Argv[0], err)

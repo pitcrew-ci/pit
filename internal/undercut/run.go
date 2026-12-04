@@ -138,7 +138,10 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 				sc := staticCheck(bins)
 				if seccompApplied {
 					for i := range sc {
-						sc[i].Reason += SeccompHint
+						// The exec filter does not reach containers, so docker gets no hint.
+						if !strings.HasPrefix(sc[i].Reason, "docker: ") {
+							sc[i].Reason += SeccompHint
+						}
 					}
 				}
 				results = append(results, sc...)

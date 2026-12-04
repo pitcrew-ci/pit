@@ -293,6 +293,15 @@ func TestSeccompStaticHint(t *testing.T) {
 	if r == nil || !strings.HasSuffix(r.Reason, SeccompHint) {
 		t.Fatalf("static_check = %+v", r)
 	}
+	// The exec filter does not reach containers: docker gets no hint.
+	if err := os.Link(filepath.Join(bin, "statictool"), filepath.Join(bin, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	res, _, _ = seccompRun(t, hosted(), Options{CheckBins: []string{"docker"}}, dockerExec("28.0.4\n"))
+	r = find(res, "static_check")
+	if r == nil || !strings.HasPrefix(r.Reason, "docker: ") || strings.Contains(r.Reason, SeccompHint) {
+		t.Fatalf("docker static_check = %+v", r)
+	}
 	var out strings.Builder
 	res, _ = Run(context.Background(), hosted(), Options{Profile: "fast", CheckBins: []string{"statictool"}}, dockerExec(""), t.TempDir(), &out)
 	r = find(res, "static_check")
