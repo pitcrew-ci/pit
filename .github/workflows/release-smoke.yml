@@ -1,0 +1,274 @@
+name: release-smoke
+
+# A check of the released pit binary. The workflow downloads the archive of a
+# GitHub release, checks it against checksums.txt, and runs it on real runners
+# and with real services. ci.yml never runs the released binary.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The pit version to check, as x.y.z (no v)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    # Download the archives, check them, and plan the services matrix.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      entries: ${{ steps.plan.outputs.entries }}
+    steps:
+      - name: Read the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-${TAG_NAME#v}}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "The version must be x.y.z. Got: $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Download the release and check the checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}"
+          mkdir dist
+          cd dist
+          curl -fsSL --retry 3 -O "$base/checksums.txt"
+          for platform in linux_amd64 linux_arm64 darwin_arm64; do
+            curl -fsSL --retry 3 -O "$base/pit_${VERSION}_${platform}.tar.gz"
+            # Check this archive. A missing line in checksums.txt is an error.
+            grep " pit_${VERSION}_${platform}.tar.gz\$" checksums.txt | sha256sum -c -
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pit-release
+          path: dist
+          retention-days: 7
+      - name: Plan the services matrix
+        id: plan
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir bin
+          tar -xzf "dist/pit_${VERSION}_linux_amd64.tar.gz" -C bin pit
+          # Images without a latest tag need a version.
+          pin() {
+            case "$1" in
+              elasticsearch) echo "8.17.0" ;;
+              opensearch) echo "2.19.0" ;;
+            esac
+          }
+          : > entries.jsonl
+          for name in $(bin/pit garage list); do
+            # A preset without the services format is not part of this check.
+            if bin/pit garage preset "$name" --format services > /dev/null 2>&1; then
+              jq -nc --arg name "$name" --arg version "$(pin "$name")" '{name: $name, version: $version}' >> entries.jsonl
+            fi
+          done
+          test -s entries.jsonl
+          entries="$(jq -sc . entries.jsonl)"
+          echo "$entries"
+          echo "entries=$entries" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: fetch
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.fetch.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-release
+          path: dist
+      - name: Unpack pit
+        run: |
+          mkdir bin
+          tar -xzf "dist/pit_${VERSION}_linux_${{ matrix.arch }}.tar.gz" -C bin pit
+          bin/pit version | tee version.txt
+          grep -Fq "$VERSION" version.txt
+      - name: Undercut
+        run: bin/pit undercut --nosync count
+      - name: Call fsync
+        run: |
+          test -n "$LD_PRELOAD"
+          python3 -c "
+          import os
+          f = open('/tmp/smoke.dat', 'w')
+          for i in range(50):
+              f.write('x'); f.flush(); os.fsync(f.fileno())
+          "
+      - name: Check the count
+        run: |
+          env -u GITHUB_STEP_SUMMARY bin/pit summary | tee summary.md
+          grep -q '^| python3 | 50 |' summary.md
+      - name: Revert
+        run: bin/pit undercut --revert
+      - name: Telemetry
+        run: bin/pit telemetry --strict
+
+  alpine:
+    # A container job on Alpine (musl). The runner runs JavaScript actions in
+    # an Alpine container on x64 only, so there is no arm64 job.
+    needs: fetch
+    runs-on: ubuntu-24.04
+    container: alpine:3.22
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.fetch.outputs.version }}
+      PIT_RUNNER_EPHEMERAL: "1"
+    steps:
+      - name: Install the tools
+        run: apk add --no-cache python3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-release
+          path: dist
+      - name: Unpack pit
+        run: |
+          mkdir bin
+          tar -xzf "dist/pit_${VERSION}_linux_amd64.tar.gz" -C bin pit
+          bin/pit version | tee version.txt
+          grep -Fq "$VERSION" version.txt
+      - name: Undercut
+        run: bin/pit undercut --nosync count
+      - name: Call fsync
+        run: |
+          test -n "$LD_PRELOAD"
+          python3 -c "
+          import os
+          f = open('/tmp/smoke.dat', 'w')
+          for i in range(50):
+              f.write('x'); f.flush(); os.fsync(f.fileno())
+          "
+      - name: Check the count
+        run: |
+          env -u GITHUB_STEP_SUMMARY bin/pit summary | tee summary.md
+          grep -q '^| python3 | 50 |' summary.md
+      - name: Revert
+        run: bin/pit undercut --revert
+      - name: Telemetry
+        run: bin/pit telemetry --strict
+
+  macos:
+    # A build check only: the released binary starts and reports its version.
+    needs: fetch
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.fetch.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-release
+          path: dist
+      - name: Check pit
+        run: |
+          mkdir bin
+          tar -xzf "dist/pit_${VERSION}_darwin_arm64.tar.gz" -C bin pit
+          bin/pit version | tee version.txt
+          grep -Fq "$VERSION" version.txt
+          bin/pit telemetry
+
+  services:
+    # Start each preset as a real container, with the image, the env, the
+    # options (the health command too) and the command that pit prints. Wait
+    # until Docker reports healthy.
+    needs: fetch
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        entry: ${{ fromJSON(needs.fetch.outputs.entries) }}
+    name: services ${{ matrix.entry.name }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.fetch.outputs.version }}
+      PRESET: ${{ matrix.entry.name }}
+      PRESET_VERSION: ${{ matrix.entry.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-release
+          path: dist
+      - name: Unpack pit
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 ;;
+            ARM64) arch=arm64 ;;
+            *) echo "Unknown architecture: $RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          mkdir bin
+          tar -xzf "dist/pit_${VERSION}_linux_${arch}.tar.gz" -C bin pit
+      - name: Set the kernel limit for the search engines
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Start the service and wait for healthy
+        run: |
+          set -euo pipefail
+          args=(garage preset "$PRESET" --format services --no-ports)
+          if [ -n "$PRESET_VERSION" ]; then args+=(--version "$PRESET_VERSION"); fi
+          bin/pit "${args[@]}" | tee preset.yml
+          yq -o=json '.' preset.yml | python3 -I -c '
+          import json, os, shlex, subprocess, sys, time
+
+          doc = json.load(sys.stdin)
+          ((key, svc),) = doc["services"].items()
+          cmd = ["docker", "run", "-d", "--name", "smoke-" + key]
+          for k, v in (svc.get("env") or {}).items():
+              cmd += ["-e", "%s=%s" % (k, v)]
+          cmd += shlex.split(svc.get("options") or "")
+          cmd.append(svc["image"])
+          cmd += shlex.split(svc.get("command") or "")
+          print("+", " ".join(shlex.quote(c) for c in cmd), flush=True)
+          subprocess.run(cmd, check=True)
+
+          def docker(*a):
+              r = subprocess.run(["docker", *a], capture_output=True, text=True)
+              return r.stdout.strip()
+
+          name = "smoke-" + key
+          start = time.time()
+          run = status = ""
+          while time.time() - start < 180:
+              state = docker("inspect", "-f", "{{.State.Status}}|{{.State.Health.Status}}", name)
+              run, _, status = state.partition("|")
+              if status == "healthy":
+                  print("healthy after %d s" % (time.time() - start))
+                  sys.exit(0)
+              if run != "running" or status == "unhealthy":
+                  break
+              time.sleep(2)
+          print("NOT healthy: container state %r, health %r" % (run, status))
+          print(docker("inspect", "-f", "{{json .State.Health}}", name))
+          print(subprocess.run(["docker", "logs", "--tail", "100", name], capture_output=True, text=True, check=False).stdout)
+          sys.exit(1)
+          '
+      - name: Show the container log and remove the container
+        if: always()
+        run: |
+          docker logs --tail 50 "smoke-$PRESET" || true
+          docker rm -f "smoke-$PRESET" || true
