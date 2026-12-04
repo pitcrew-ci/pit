@@ -140,7 +140,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$ARM" = seccomp ]; then
-            go test -exec "$PIT undercut exec --seccomp --" ./... | tee "$RUNNER_TEMP/test.txt"
+            # Two packages check that the test process has no filter. They
+            # run without -exec.
+            pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/seccomp$')
+            # shellcheck disable=SC2086
+            { go test -exec "$PIT undercut exec --seccomp --" $pkgs; go test ./internal/cli ./internal/seccomp; } | tee "$RUNNER_TEMP/test.txt"
           else
             go test ./... | tee "$RUNNER_TEMP/test.txt"
           fi
