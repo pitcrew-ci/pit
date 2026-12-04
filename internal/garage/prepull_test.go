@@ -224,14 +224,6 @@ func TestPrepullTwoCalls(t *testing.T) {
 	if len(res) != 2 || res[0].Setting != "a:1" || res[1].Setting != "b:2" || res[0].Result != Applied || res[1].Result != Applied {
 		t.Fatalf("res %v", res)
 	}
-	id3, _, err := PrepullStart(dir, []string{"c:3"}, t0.Add(2), aliveSet(), fakeSpawn(13, &calls))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{id3 + ".images", id3 + ".pid"}
-	if got := names(t, dir); !reflect.DeepEqual(got, want) {
-		t.Fatalf("files %v want %v", got, want)
-	}
 }
 
 func TestPrepullStartKeepsDashNames(t *testing.T) {
@@ -273,7 +265,7 @@ func TestPrepullStartOrder(t *testing.T) {
 	}
 }
 
-func TestPrepullCleanKeepsPidOnlyCall(t *testing.T) {
+func TestPrepullKeepsPidOnlyCall(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "50.pid"), []byte("31\n"), 0o640); err != nil {
 		t.Fatal(err)
@@ -287,20 +279,70 @@ func TestPrepullCleanKeepsPidOnlyCall(t *testing.T) {
 	}
 }
 
-func TestPrepullCleanDeadCall(t *testing.T) {
+func TestPrepullKeepsFinishedCalls(t *testing.T) {
 	dir := t.TempDir()
 	var calls []spawnCall
-	id1, _, err := PrepullStart(dir, []string{"a:1"}, time.Unix(0, 60), aliveSet(), fakeSpawn(41, &calls))
+	f := &fakeDocker{reply: func(a []string) (string, error) {
+		if a[len(a)-1] == "bad:1" {
+			return "", errors.New("docker pull: no such host")
+		}
+		return "sha256:abc\n", nil
+	}}
+	imgs1 := []string{"fast:1", "bad:1"}
+	id1, _, err := PrepullStart(dir, imgs1, time.Unix(0, 70), aliveSet(), fakeSpawn(51, &calls))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The worker 41 is dead and wrote no .done: the next start deletes the call.
-	id2, _, err := PrepullStart(dir, []string{"b:2"}, time.Unix(0, 61), aliveSet(), fakeSpawn(42, &calls))
+	if err := PrepullWorker(context.Background(), f, dir, id1, imgs1); err != nil {
+		t.Fatal(err)
+	}
+	id2, _, err := PrepullStart(dir, []string{"slow:2"}, time.Unix(0, 71), aliveSet(), fakeSpawn(52, &calls))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exists(filepath.Join(dir, id1+".images")) || !exists(filepath.Join(dir, id2+".images")) {
-		t.Fatalf("files %v", names(t, dir))
+	if err := PrepullWorker(context.Background(), f, dir, id2, []string{"slow:2"}); err != nil {
+		t.Fatal(err)
+	}
+	res := PrepullWait(dir, time.Second, aliveSet(), noSleep)
+	if len(res) != 3 || res[0].Setting != "fast:1" || res[0].Result != Applied ||
+		res[1].Setting != "bad:1" || res[1].Result != Failed ||
+		res[2].Setting != "slow:2" || res[2].Result != Applied {
+		t.Fatalf("res %v", res)
+	}
+	for _, n := range []string{id1 + ".0.log", id1 + ".1.log", id2 + ".0.log"} {
+		if !exists(filepath.Join(dir, n)) {
+			t.Fatalf("log %s is gone", n)
+		}
+	}
+	// A second wait reports only the calls that are not reported yet.
+	if res := PrepullWait(dir, time.Second, aliveSet(), noSleep); res != nil {
+		t.Fatalf("second wait: %v", res)
+	}
+	id3, _, err := PrepullStart(dir, []string{"c:3"}, time.Unix(0, 72), aliveSet(), fakeSpawn(53, &calls))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = PrepullWait(dir, time.Second, aliveSet(53), noSleep)
+	if len(res) != 1 || res[0].Setting != "c:3" || res[0].Result != Skipped {
+		t.Fatalf("third wait: %v", res)
+	}
+	if exists(filepath.Join(dir, id3+".reported")) {
+		t.Fatal("a call that did not end is marked as reported")
+	}
+}
+
+func TestPrepullWaitReportsDeadCallOnce(t *testing.T) {
+	dir := t.TempDir()
+	var calls []spawnCall
+	if _, _, err := PrepullStart(dir, []string{"a:1"}, time.Unix(0, 60), aliveSet(), fakeSpawn(41, &calls)); err != nil {
+		t.Fatal(err)
+	}
+	res := PrepullWait(dir, time.Second, aliveSet(), noSleep)
+	if len(res) != 1 || res[0].Result != Failed || !strings.Contains(res[0].Reason, "stopped early") {
+		t.Fatalf("res %v", res)
+	}
+	if res := PrepullWait(dir, time.Second, aliveSet(), noSleep); res != nil {
+		t.Fatalf("second wait: %v", res)
 	}
 }
 

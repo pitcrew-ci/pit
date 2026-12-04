@@ -30,11 +30,15 @@ with the install step. A later "docker compose up" or "docker run" waits
 for the same layers and pulls nothing a second time.
 
 pit garage prepull --wait waits for the pulls and prints one result line
-for each image. This call is not necessary.
+for each image. It reports each call that it has not reported yet, also a
+call that is finished. This call is not necessary.
 
 A failed pull does not fail the job. The later start pulls the image again
 and reports the error. The log of each pull is in the folder "prepull" of
 the results folder.
+
+A Compose service with "build:" has an image name too. The pull of that
+name can fail, and --wait then prints a "failed" line.
 
 A "services:" entry gets no gain: the runner pulls those images before the
 first step.
@@ -57,6 +61,8 @@ func newGaragePrepullCmd() *cobra.Command {
 				return usageErr(errors.New("--wait takes no image and no --compose"))
 			case !wait && cmd.Flags().Changed("timeout"):
 				return usageErr(errors.New("--timeout needs --wait"))
+			case wait && timeout <= 0:
+				return usageErr(errors.New("--timeout must be more than 0"))
 			case compose != "" && len(args) > 0:
 				return usageErr(errors.New("--compose and an image cannot go together"))
 			case !wait && compose == "" && len(args) == 0:
@@ -66,7 +72,7 @@ func newGaragePrepullCmd() *cobra.Command {
 			if wait {
 				res := garage.PrepullWait(dir, timeout, garage.PidAlive, time.Sleep)
 				if len(res) == 0 {
-					fmt.Fprintln(errOut, "pit garage: prepull skipped: no pull was started")
+					fmt.Fprintln(errOut, "pit garage: prepull skipped: no pull to report")
 				}
 				for _, r := range res {
 					fmt.Fprintf(errOut, "pit garage: %s %s: %s\n", r.Setting, r.Result, r.Reason)

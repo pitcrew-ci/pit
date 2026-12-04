@@ -43,7 +43,9 @@ func ComposeImages(ctx context.Context, r Runner, file string) ([]string, error)
 }
 
 // PrepullStart writes the state files of one call and starts the worker.
-// It first deletes the files of each earlier call that is finished.
+// It deletes no file of an earlier call: PrepullWait reports each call that
+// it has not reported yet, also a call that is finished. No code deletes the
+// pull logs.
 func PrepullStart(dir string, images []string, now time.Time, alive func(pid int) bool, spawn Spawn) (id string, n int, err error) {
 	seen := map[string]bool{}
 	var list []string
@@ -61,15 +63,14 @@ func PrepullStart(dir string, images []string, now time.Time, alive func(pid int
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", 0, err
 	}
-	cleanFinished(dir, alive)
 	id = strconv.FormatInt(now.UnixNano(), 10)
 	// Write order matters. ID.images marks a call, and a call without a live
-	// ID.pid counts as dead: cleanFinished deletes it and PrepullWait reports
-	// "stopped early". So ID.images comes last, after the worker runs and
-	// ID.pid exists. Each file appears whole (write to a temporary name, then
-	// rename). The worker takes its images from its arguments, not from
-	// ID.images. If the pid write fails, the worker still runs; the caller
-	// gets the error and the next cleanup deletes the call files.
+	// ID.pid counts as dead: PrepullWait reports "stopped early". So
+	// ID.images comes last, after the worker runs and ID.pid exists. Each
+	// file appears whole (write to a temporary name, then rename). The worker
+	// takes its images from its arguments, not from ID.images. If the pid
+	// write fails, the worker still runs; the caller gets the error and the
+	// call has no ID.images, so no wait reports it.
 	pid, err := spawn(dir, id, list)
 	if err != nil {
 		return "", 0, err
@@ -130,32 +131,6 @@ func readPid(dir, id string) int {
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
-}
-
-// cleanFinished deletes the files of each call that is done or whose worker
-// is not alive. A call that still runs stays.
-func cleanFinished(dir string, alive func(int) bool) {
-	for _, id := range callIDs(dir) {
-		if exists(filepath.Join(dir, id+".done")) {
-			removeCall(dir, id)
-			continue
-		}
-		if pid := readPid(dir, id); pid <= 0 || !alive(pid) {
-			removeCall(dir, id)
-		}
-	}
-}
-
-func removeCall(dir, id string) {
-	es, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range es {
-		if strings.HasPrefix(e.Name(), id+".") {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
 }
 
 func oneLine(s string) string {
@@ -238,12 +213,17 @@ func readStatus(dir, id string) map[int]pullStatus {
 	return out
 }
 
-// PrepullWait waits for the workers of all calls in dir, at most timeout in
-// total, and returns one Result for each image.
+// PrepullWait waits for the workers of all calls in dir that it has not
+// reported yet, at most timeout in total, and returns one Result for each
+// image. It writes ID.reported for each call that is finished and reported.
+// A call that did not end in time gets no mark, so a later wait reports it.
 func PrepullWait(dir string, timeout time.Duration, alive func(pid int) bool, sleep func(time.Duration)) []Result {
 	var res []Result
 	var waited time.Duration
 	for _, id := range callIDs(dir) {
+		if exists(filepath.Join(dir, id+".reported")) {
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join(dir, id+".images"))
 		if err != nil {
 			continue
@@ -271,6 +251,10 @@ func PrepullWait(dir string, timeout time.Duration, alive func(pid int) bool, sl
 			default:
 				res = append(res, Result{im, Skipped, fmt.Sprintf("the pull did not end in %s", timeout)})
 			}
+		}
+		if finished {
+			// A failed mark write only means that a later wait reports the call again.
+			_ = os.WriteFile(filepath.Join(dir, id+".reported"), nil, 0o640)
 		}
 	}
 	return res

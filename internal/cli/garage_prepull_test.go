@@ -54,6 +54,8 @@ func TestGaragePrepullUsage(t *testing.T) {
 		{"garage", "prepull", "--compose", "f.yml", "a:1"},
 		{"garage", "prepull", "--wait", "a:1"},
 		{"garage", "prepull", "--wait", "--compose", "f.yml"},
+		{"garage", "prepull", "--wait", "--timeout", "0s"},
+		{"garage", "prepull", "--wait", "--timeout", "-1s"},
 		{"garage", "prepull", "--timeout", "1s", "a:1"},
 	}
 	for _, args := range cases {
@@ -103,7 +105,7 @@ func TestGaragePrepullSpawnFails(t *testing.T) {
 func TestGaragePrepullWaitNothing(t *testing.T) {
 	useFakePrepull(t, nil, nil)
 	out, err := runRoot(t, "garage", "prepull", "--wait")
-	if err != nil || !strings.Contains(out, "prepull skipped: no pull was started") {
+	if err != nil || !strings.Contains(out, "prepull skipped: no pull to report") {
 		t.Fatalf("err = %v, out = %s", err, out)
 	}
 }
@@ -141,7 +143,7 @@ func TestGaragePrepullLinesGoToStderr(t *testing.T) {
 func TestGaragePrepullWaitNothingStderr(t *testing.T) {
 	useFakePrepull(t, nil, nil)
 	stdout, stderr, err := runSplit(t, "garage", "prepull", "--wait")
-	if err != nil || stdout != "" || !strings.Contains(stderr, "prepull skipped: no pull was started") {
+	if err != nil || stdout != "" || !strings.Contains(stderr, "prepull skipped: no pull to report") {
 		t.Fatalf("err = %v, stdout = %q, stderr = %q", err, stdout, stderr)
 	}
 }
