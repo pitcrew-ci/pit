@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -32,6 +34,9 @@ const (
 	// changeSpotlight: Target is a macOS volume where pit stopped Spotlight
 	// indexing.
 	changeSpotlight = "spotlight"
+	// changeEnv: Target is an environment variable that pit gave to the later
+	// steps of the job, and Value is its value. --revert clears it.
+	changeEnv = "env"
 )
 
 // Change is one host change that pit made and that --revert can undo.
@@ -41,6 +46,9 @@ type Change struct {
 	Device  string `json:"device,omitempty"`
 	Sectors int64  `json:"sectors,omitempty"`
 	Created uint32 `json:"hfs_created,omitempty"`
+	Value   string `json:"value,omitempty"`
+	// Job is the job of an env entry (see jobID). It is empty outside GitHub Actions.
+	Job string `json:"job,omitempty"`
 }
 
 type manifest struct {
@@ -174,11 +182,11 @@ func removeChange(path string, ch Change) error {
 // A call with no manifest changes nothing and returns no error.
 // It returns an error when a command fails, when it refuses a manifest, or
 // when it cannot write the log.
-func Revert(ctx context.Context, c ci.Context, version string, x Exec) ([]Result, error) {
+func Revert(ctx context.Context, c ci.Context, version string, x Exec, out io.Writer) ([]Result, error) {
 	var results []Result
 	var firstErr error
 	for _, path := range manifestPaths(c) {
-		res, err := revertManifest(ctx, path, x)
+		res, err := revertManifest(ctx, c, path, x, out)
 		results = append(results, res...)
 		if err != nil && firstErr == nil {
 			firstErr = err
@@ -197,7 +205,7 @@ func Revert(ctx context.Context, c ci.Context, version string, x Exec) ([]Result
 	return results, firstErr
 }
 
-func revertManifest(ctx context.Context, path string, x Exec) ([]Result, error) {
+func revertManifest(ctx context.Context, c ci.Context, path string, x Exec, out io.Writer) ([]Result, error) {
 	if err := checkManifestFile(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -215,7 +223,7 @@ func revertManifest(ctx context.Context, path string, x Exec) ([]Result, error) 
 	var left []Change
 	for i := len(m.Changes) - 1; i >= 0; i-- {
 		ch := m.Changes[i]
-		r := revertOne(ctx, x, ch)
+		r := revertOne(ctx, c, x, ch, out)
 		results = append(results, r)
 		if r.Result == "failed" {
 			left = append([]Change{ch}, left...)
@@ -247,7 +255,7 @@ func validUnit(u string) bool {
 	return false
 }
 
-func revertOne(ctx context.Context, x Exec, ch Change) Result {
+func revertOne(ctx context.Context, c ci.Context, x Exec, ch Change, out io.Writer) Result {
 	switch ch.Kind {
 	case changeUnmask:
 		if !validUnit(ch.Target) {
@@ -284,6 +292,8 @@ func revertOne(ctx context.Context, x Exec, ch Change) Result {
 		return revertRamdisk(ctx, x, ch)
 	case changeSpotlight:
 		return revertSpotlight(ctx, x, ch.Target)
+	case changeEnv:
+		return revertEnv(c, ch, out)
 	}
 	return Result{"revert", "skipped", "entry dropped: unknown kind " + quoteTarget(ch.Kind)}
 }
@@ -459,4 +469,55 @@ func resolveDir(dir string) string {
 		return r
 	}
 	return dir
+}
+
+// revertEnv clears one npm variable that pit set. It acts only on a name of
+// NpmQuietVars, and only when the variable still has the value that pit set.
+// In GitHub Actions, exportVars writes an empty value, because a step cannot
+// remove a variable there, and npm ignores an empty value. Elsewhere it
+// prints an unset line.
+func revertEnv(c ci.Context, ch Change, out io.Writer) Result {
+	const a = "revert_env"
+	name := ch.Target
+	known := false
+	for _, v := range NpmQuietVars {
+		known = known || v[0] == name
+	}
+	if !known {
+		return Result{a, "skipped", "entry dropped: " + plainName(name) + " is not a variable that pit sets"}
+	}
+	if ch.Job != jobID(c) {
+		return Result{a, "skipped", "entry dropped: " + name + " belongs to another job; pit keeps the value"}
+	}
+	switch got := os.Getenv(name); {
+	case got == "":
+		return Result{a, "skipped", name + " is not set in this environment; pit keeps it as it is"}
+	case got != ch.Value:
+		return Result{a, "skipped", name + " has a value that pit did not set; pit keeps it"}
+	}
+	if _, err := exportVars(c, out, [][2]string{{name, ""}}); err != nil {
+		return Result{a, "failed", err.Error()}
+	}
+	return Result{a, "applied", "cleared " + name}
+}
+
+var plainNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+
+// plainName returns a variable name as it is, or a quoted and cleaned form
+// when it has unusual characters.
+func plainName(s string) string {
+	if plainNameRe.MatchString(s) {
+		return s
+	}
+	return quoteTarget(s)
+}
+
+// jobID names the job of a run. An env entry holds it, because the manifest
+// of a persistent runner lives after the job, and the values in GITHUB_ENV do
+// not. Outside GitHub Actions there is no job, so the id is empty.
+func jobID(c ci.Context) string {
+	if !c.InActions {
+		return ""
+	}
+	return c.RunID + "/" + c.RunAttempt + "/" + c.Job
 }

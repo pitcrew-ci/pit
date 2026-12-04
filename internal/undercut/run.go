@@ -159,6 +159,10 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 		}
 	}
 
+	if o.NpmEnv == "quiet" {
+		results = append(results, applyNpmEnv(c, os.Environ(), ManifestPath(c), out)...)
+	}
+
 	for i := range results {
 		results[i].Reason = ci.Scrub(results[i].Reason, os.Getenv)
 	}
@@ -171,6 +175,10 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 			// The static check, the inject check and the fork guard never
 			// fail a strict run.
 			if r.Action == "static_check" || r.Action == "inject_check" || r.Action == "fork_guard" {
+				continue
+			}
+			// A variable that the job sets already is not a failure.
+			if r.Action == "npm_env" && r.Result == "skipped" {
 				continue
 			}
 			if r.Result == "skipped" || r.Result == "failed" {

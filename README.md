@@ -120,6 +120,9 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   "Seccomp no-sync filter" below. It needs `--nosync skip`.
 - `--seccomp-default FILE` uses a Docker default seccomp profile that you give,
   in place of the profile that pit embeds. It needs `--seccomp file`.
+- `--npm-env off|quiet`. `off` is the default, and then pit writes nothing.
+  `quiet` sets four npm variables to `false` for the later steps. See "npm
+  quiet variables" below.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
   On macOS, pit makes a RAM disk with `hdiutil`, makes an HFS+ file system on it
   and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
@@ -154,6 +157,33 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 - `--revert` undoes the host changes that pit recorded. It is safe to run it more than once. It does not combine with `--tmpfs`, `--hygiene` or `--allow-persistent`.
 
 Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a usage error.
+
+#### npm quiet variables
+
+`pit undercut --npm-env quiet` sets `NPM_CONFIG_AUDIT`, `NPM_CONFIG_FUND`,
+`NPM_CONFIG_UPDATE_NOTIFIER` and `NPM_CONFIG_PROGRESS` to `false` for the
+later steps. Then `npm ci` and `npm install` send no audit request. They
+print no audit summary, no funding line and no progress bar.
+
+- The default is `off`. With `off`, pit writes nothing.
+- pit does not change a variable that the job already has. It ignores the
+  letter case of the name, and an empty value counts as not set. The result
+  for that variable is `skipped`. `--strict` does not fail on this result.
+- An environment variable is stronger than the `.npmrc` file of the project.
+  A project with `audit=true` in `.npmrc` loses that setting. Use
+  `--npm-env off` for such a project. A direct `npm audit` command still runs.
+  The bench found the same content in the report. The order of the entries can
+  differ (diagnosis run 47391874365).
+- The bench measured it in run 47377255656 on `ubuntu-24.04`. The cold
+  `npm ci` of helmet took 78 % less time, and the cold `npm ci` of nest took
+  28 % less time. The warm `npm ci` took 13.6 % less time (helmet) and 6.6 %
+  less time (nest). The gain depends on the project. pnpm and yarn are not
+  measured.
+- It changes only the environment. It works on a persistent runner, in the
+  two profiles, on macOS and on Windows. Outside GitHub Actions on Windows,
+  the printed lines are POSIX shell lines, as for the other variables.
+- `pit undercut --revert` clears each variable that pit set, but only when it
+  still has the value `false`. See "Persistent runners".
 
 #### Seccomp no-sync filter
 
@@ -401,7 +431,7 @@ On a persistent runner and without `--allow-persistent`:
 - pit uses the `--nosync` mode `count` in place of `skip`. A crash with skip mode can leave a bad local cache. The nosync library changes only the environment of the job, so it stays on.
 - pit gives no seccomp permit and writes no seccomp profile file. The nosync mode `count` skips the action `seccomp`. This holds also for `--seccomp file`. Give `--allow-persistent` to get them.
 
-pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it. On macOS, the Spotlight setting stays after a reboot. A RAM disk does not, but its manifest entry stays until `pit undercut --revert` drops it.
+pit records each host change and each npm variable in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it. On macOS, the Spotlight setting stays after a reboot. A RAM disk does not, but its manifest entry stays until `pit undercut --revert` drops it.
 
 Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. On macOS, revert unmounts and detaches the RAM disks, and starts Spotlight indexing again on the volumes where pit stopped it. It does not combine with other options. Revert undoes only what pit can have made:
 
@@ -411,6 +441,7 @@ Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tm
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
 - A directory to remove must be a folder of the calling user that pit recorded as made by pit. It must have no mount and no file. The sudo probe `sudo -n true` must work, so a sudoers rule for `mount` only is not enough.
+- An npm variable must be a name of `--npm-env quiet`, it must still have the value `false` that pit set, and in GitHub Actions the entry must belong to the same job (run id, run attempt and job name). pit drops the entry of another job, because `GITHUB_ENV` does not live after the job. Outside GitHub Actions there is no job, so pit cannot tell a value of the user from the value of pit. In GitHub Actions, revert writes an empty value to `GITHUB_ENV`, because a step cannot remove a variable there, and npm ignores an empty value. Outside GitHub Actions, revert prints `unset` lines: use `eval "$(pit undercut --revert)"`.
 - pit drops an entry that fails these checks. A failed command stays in the manifest for the next run.
 
 pit makes each missing `--tmpfs` directory as the calling user. When the user has no write access to a parent folder, pit makes the directory with `sudo -n mkdir -p`. Revert never removes such a directory. It mounts the tmpfs with the calling user as owner and mode 1777 (as before), so a service that runs as another user can still write. Revert removes each directory that the user made through pit, the deepest first, and only when it is empty. It never removes a directory that existed before. On a runner that ends with the job (for example an ARC pod), use `--ephemeral` or `PIT_RUNNER_EPHEMERAL=1` in place of `--allow-persistent`.

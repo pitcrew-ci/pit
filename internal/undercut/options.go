@@ -15,6 +15,8 @@ import (
 type Options struct {
 	Profile string // fast or durable
 	Nosync  string // skip, count or off
+	// NpmEnv is "", off or quiet. Quiet sets the four quiet variables of npm.
+	NpmEnv string
 	// Seccomp is "", off or file. SeccompDefault is a Docker default
 	// seccomp profile that replaces the embedded one.
 	Seccomp        string

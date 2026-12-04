@@ -97,7 +97,7 @@ func TestRevertSpotlight(t *testing.T) {
 			setup(t, false)
 			writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"spotlight","target":"`+c.target+`"}]}`, 0o600)
 			x := &fakeExec{outputs: map[string]string{"mdutil -s -a": c.mdutil}}
-			res, _ := Revert(context.Background(), ci.Context{}, "test", x)
+			res, _ := Revert(context.Background(), ci.Context{}, "test", x, &strings.Builder{})
 			if len(res) != 1 || res[0].Action != "revert_spotlight" || res[0].Result != c.result {
 				t.Fatalf("results %+v", res)
 			}
@@ -123,7 +123,7 @@ func TestRevertSpotlight(t *testing.T) {
 			writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"spotlight","target":"/System/Volumes/Preboot"}]}`, 0o600)
 			x := &fakeExec{outputs: map[string]string{"mdutil -s -a": offPreboot, "mdutil -s /System/Volumes/Preboot": c.state},
 				failOn: "sudo -n mdutil -i on"}
-			res, _ := Revert(context.Background(), ci.Context{}, "test", x)
+			res, _ := Revert(context.Background(), ci.Context{}, "test", x, &strings.Builder{})
 			if len(res) != 1 || res[0].Result != c.result {
 				t.Fatalf("results %+v", res)
 			}
@@ -146,7 +146,7 @@ func TestRevertSpotlight(t *testing.T) {
 	setup(t, false)
 	writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"spotlight","target":"/"}]}`, 0o600)
 	x := &fakeExec{outputs: map[string]string{"mdutil -s -a": off}, failSudo: true}
-	if _, err := Revert(context.Background(), ci.Context{}, "test", x); err == nil || len(readChanges(t, stateManifest())) != 1 {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", x, &strings.Builder{}); err == nil || len(readChanges(t, stateManifest())) != 1 {
 		t.Fatalf("err %v", err)
 	}
 }

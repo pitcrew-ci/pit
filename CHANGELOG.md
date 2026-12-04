@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.2
+
+### Features
+
+- `pit undercut --npm-env quiet` sets `NPM_CONFIG_AUDIT`, `NPM_CONFIG_FUND`,
+  `NPM_CONFIG_UPDATE_NOTIFIER` and `NPM_CONFIG_PROGRESS` to `false` for the
+  later steps. It is opt-in: the default is `off`, and then pit writes
+  nothing. A variable that the job sets already keeps its value. pit ignores
+  the letter case of the name, and an empty value counts as not set. The
+  result for that variable is `skipped`, and `--strict` does not fail on it.
+  An environment variable is stronger than the `.npmrc` file of the project.
+  A project with `audit=true` in `.npmrc` loses that setting. Use
+  `--npm-env off` for such a project. The bench measured it in run
+  47377255656 on `ubuntu-24.04` (n = 15). The cold `npm ci` took 78 % less
+  time for helmet and 28 % less time for nest. The warm `npm ci` took 13.6 %
+  less time for helmet and 6.6 % less time for nest. pnpm and yarn are not
+  measured. A direct `npm audit` still runs. The bench found the same content
+  in the report, and the order of the entries can differ (diagnosis run
+  47391874365).
+- `pit undercut --revert` clears each npm variable that pit set, when the
+  variable still has the value `false`. In GitHub Actions, pit writes an empty
+  value to `GITHUB_ENV`, and npm ignores an empty value. Elsewhere, pit prints
+  `unset` lines: use `eval "$(pit undercut --revert)"`. In GitHub Actions, revert
+  acts only on entries of the same job, so a value that a later job sets itself
+  stays.
+
 ## 0.4.1
 
 ### Features
