@@ -452,7 +452,7 @@ func TestRevertRamdisk(t *testing.T) {
 				setMark(t, 0)
 			}
 			writeManifestFile(t, stateManifest(), c.entry, 0o600)
-			res, _ := Revert(context.Background(), ci.Context{}, "test", c.x)
+			res, _ := Revert(context.Background(), ci.Context{}, "test", c.x, &strings.Builder{})
 			if len(res) != 1 || res[0].Action != "revert_ramdisk" || res[0].Result != c.result {
 				t.Fatalf("results %+v", res)
 			}

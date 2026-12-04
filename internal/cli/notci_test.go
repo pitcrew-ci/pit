@@ -155,7 +155,7 @@ func TestRevertKeepsApplyRows(t *testing.T) {
 	notCI(t)
 	fakeRelease(t)
 	runUndercut(t)
-	if _, err := undercut.Revert(context.Background(), ci.Detect(os.Getenv), "test", undercut.OSExec{}); err != nil {
+	if _, err := undercut.Revert(context.Background(), ci.Detect(os.Getenv), "test", undercut.OSExec{}, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	md := summaryOut(t)

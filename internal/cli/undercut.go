@@ -67,7 +67,7 @@ ends with the job, for example an ARC pod.`,
 					return usageErr(fmt.Errorf("--revert does not combine with other options"))
 				}
 				c := ci.Detect(os.Getenv)
-				res, err := undercut.Revert(cmd.Context(), c, version, undercut.OSExec{})
+				res, err := undercut.Revert(cmd.Context(), c, version, undercut.OSExec{}, cmd.OutOrStdout())
 				for _, r := range res {
 					fmt.Fprintf(cmd.ErrOrStderr(), "pit undercut: %s %s: %s\n", r.Action, r.Result, r.Reason)
 				}

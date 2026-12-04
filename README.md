@@ -163,8 +163,7 @@ Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a 
 `pit undercut --npm-env quiet` sets `NPM_CONFIG_AUDIT`, `NPM_CONFIG_FUND`,
 `NPM_CONFIG_UPDATE_NOTIFIER` and `NPM_CONFIG_PROGRESS` to `false` for the
 later steps. Then `npm ci` and `npm install` send no audit request. They
-print no audit summary, no funding line and no progress bar. The installed
-packages are the same.
+print no audit summary, no funding line and no progress bar.
 
 - The default is `off`. With `off`, pit writes nothing.
 - pit does not change a variable that the job already has. It ignores the
@@ -172,8 +171,9 @@ packages are the same.
   for that variable is `skipped`. `--strict` does not fail on this result.
 - An environment variable is stronger than the `.npmrc` file of the project.
   A project with `audit=true` in `.npmrc` loses that setting. Use
-  `--npm-env off` for such a project. A direct `npm audit` command works as
-  before.
+  `--npm-env off` for such a project. A direct `npm audit` command still runs.
+  The bench found the same content in the report. The order of the entries can
+  differ (diagnosis run 47391874365).
 - The bench measured it in run 47377255656 on `ubuntu-24.04`. The cold
   `npm ci` of helmet took 78 % less time, and the cold `npm ci` of nest took
   28 % less time. The warm `npm ci` took 13.6 % less time (helmet) and 6.6 %
@@ -182,8 +182,8 @@ packages are the same.
 - It changes only the environment. It works on a persistent runner, in the
   two profiles, on macOS and on Windows. Outside GitHub Actions on Windows,
   the printed lines are POSIX shell lines, as for the other variables.
-- `pit undercut --revert` cannot undo these variables. They end with the
-  job.
+- `pit undercut --revert` clears each variable that pit set, but only when it
+  still has the value `false`. See "Persistent runners".
 
 #### Seccomp no-sync filter
 
@@ -441,6 +441,7 @@ Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tm
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
 - A directory to remove must be a folder of the calling user that pit recorded as made by pit. It must have no mount and no file. The sudo probe `sudo -n true` must work, so a sudoers rule for `mount` only is not enough.
+- An npm variable must be a name of `--npm-env quiet`, and it must still have the value `false` that pit set. In GitHub Actions, revert writes an empty value to `GITHUB_ENV`, because a step cannot remove a variable there, and npm ignores an empty value. Outside GitHub Actions, revert prints `unset` lines: use `eval "$(pit undercut --revert)"`.
 - pit drops an entry that fails these checks. A failed command stays in the manifest for the next run.
 
 pit makes each missing `--tmpfs` directory as the calling user. When the user has no write access to a parent folder, pit makes the directory with `sudo -n mkdir -p`. Revert never removes such a directory. It mounts the tmpfs with the calling user as owner and mode 1777 (as before), so a service that runs as another user can still write. Revert removes each directory that the user made through pit, the deepest first, and only when it is empty. It never removes a directory that existed before. On a runner that ends with the job (for example an ARC pod), use `--ephemeral` or `PIT_RUNNER_EPHEMERAL=1` in place of `--allow-persistent`.

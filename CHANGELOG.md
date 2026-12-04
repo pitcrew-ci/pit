@@ -16,7 +16,14 @@
   47377255656 on `ubuntu-24.04` (n = 15). The cold `npm ci` took 78 % less
   time for helmet and 28 % less time for nest. The warm `npm ci` took 13.6 %
   less time for helmet and 6.6 % less time for nest. pnpm and yarn are not
-  measured.
+  measured. A direct `npm audit` still runs. The bench found the same content
+  in the report, and the order of the entries can differ (diagnosis run
+  47391874365).
+- `pit undercut --revert` clears each npm variable that pit set, when the
+  variable still has the value `false`. In GitHub Actions, pit writes an empty
+  value to `GITHUB_ENV`, and npm ignores an empty value. Elsewhere, pit prints
+  `unset` lines: use `eval "$(pit undercut --revert)"`. The signature of
+  `undercut.Revert` has a new parameter, the writer for these lines.
 
 ## 0.4.1
 

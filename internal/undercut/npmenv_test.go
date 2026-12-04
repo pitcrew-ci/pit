@@ -265,6 +265,11 @@ func TestNpmEnvStrictFailsOnWriteError(t *testing.T) {
 	if len(n) != 4 || n[0].Result != "failed" {
 		t.Fatalf("results: %+v", n)
 	}
+	// The write is all or nothing: no entry stays for a variable that pit did not export.
+	if _, err := os.Stat(ManifestPath(c)); !errors.Is(err, os.ErrNotExist) {
+		m, _ := readManifest(ManifestPath(c))
+		t.Fatalf("manifest stays: %+v", m)
+	}
 }
 
 func TestNpmEnvRecorded(t *testing.T) {
@@ -291,17 +296,167 @@ func TestNpmEnvRecorded(t *testing.T) {
 	}
 }
 
-func TestRevertEnvEntryIsDropped(t *testing.T) {
-	npmSetup(t)
-	c := ci.Context{}
-	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_AUDIT", Value: "false"}); err != nil {
+// applyQuiet runs the quiet apply and sets the four variables in the test
+// environment to false, as the next step of a job sees them.
+func applyQuiet(t *testing.T, c ci.Context) {
+	t.Helper()
+	if _, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet"}, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Revert(context.Background(), c, "", &fakeExec{})
+	for _, n := range npmNames {
+		t.Setenv(n, "false")
+	}
+}
+
+func revertEnvResults(res []Result) (out []Result) {
+	for _, r := range res {
+		if r.Action == "revert_env" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func envChanges(t *testing.T, c ci.Context) (n int) {
+	t.Helper()
+	m, err := readManifest(ManifestPath(c))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, ch := range m.Changes {
+		if ch.Kind == changeEnv {
+			n++
+		}
+	}
+	return n
+}
+
+func TestRevertEnvInActions(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := actionsCtx(envf)
+	applyQuiet(t, c)
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 1 || res[0].Action != "revert_env" || res[0].Result != "skipped" {
+	r := revertEnvResults(res)
+	if len(r) != 4 {
 		t.Fatalf("results: %+v", res)
+	}
+	// Revert runs the newest entry first.
+	for i, x := range r {
+		if want := npmNames[len(npmNames)-1-i]; x.Result != "applied" || x.Reason != "cleared "+want {
+			t.Errorf("result %d: %+v", i, x)
+		}
+	}
+	b, _ := os.ReadFile(envf)
+	for _, n := range npmNames {
+		if !strings.Contains(string(b), "\n"+n+"=\n") {
+			t.Errorf("no empty line for %s in %q", n, b)
+		}
+	}
+	if envChanges(t, c) != 0 {
+		t.Fatal("env entries stay")
+	}
+}
+
+func TestRevertEnvOutsideActions(t *testing.T) {
+	npmSetup(t)
+	c := ci.Context{}
+	if _, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet", AllowPersistent: true}, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range npmNames {
+		t.Setenv(n, "false")
+	}
+	var sb strings.Builder
+	if _, err := Revert(context.Background(), c, "", &fakeExec{}, &sb); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range npmNames {
+		if !strings.Contains(sb.String(), "unset "+n+"\n") {
+			t.Errorf("no unset line for %s in %q", n, sb.String())
+		}
+	}
+}
+
+func TestRevertEnvKeepsChangedValue(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := actionsCtx(envf)
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NPM_CONFIG_FUND", "true")
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := revertEnvResults(res)
+	if len(r) != 1 || r[0].Result != "skipped" || r[0].Reason != "NPM_CONFIG_FUND has a value that pit did not set; pit keeps it" {
+		t.Fatalf("results: %+v", res)
+	}
+	if b, _ := os.ReadFile(envf); len(b) != 0 {
+		t.Fatalf("env file: %q", b)
+	}
+	if envChanges(t, c) != 0 {
+		t.Fatal("entry stays")
+	}
+}
+
+func TestRevertEnvUnknownName(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := actionsCtx(envf)
+	t.Setenv("LD_PRELOAD", "false")
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "LD_PRELOAD", Value: "false"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := revertEnvResults(res)
+	if len(r) != 1 || r[0].Result != "skipped" || r[0].Reason != "entry dropped: LD_PRELOAD is not a variable that pit sets" {
+		t.Fatalf("results: %+v", res)
+	}
+	if b, _ := os.ReadFile(envf); len(b) != 0 {
+		t.Fatalf("env file: %q", b)
+	}
+	if envChanges(t, c) != 0 {
+		t.Fatal("entry stays")
+	}
+}
+
+func TestNpmEnvSecondCall(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := actionsCtx(envf)
+	applyQuiet(t, c)
+	res, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := npmResults(res)
+	if len(n) != 4 {
+		t.Fatalf("results: %+v", n)
+	}
+	for _, r := range n {
+		if r.Result != "skipped" {
+			t.Errorf("result: %+v", r)
+		}
+	}
+	if envChanges(t, c) != 4 {
+		t.Fatalf("env entries: %d", envChanges(t, c))
+	}
+	rv, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied := 0
+	for _, r := range revertEnvResults(rv) {
+		if r.Result == "applied" {
+			applied++
+		}
+	}
+	if applied != 4 {
+		t.Fatalf("revert: %+v", rv)
 	}
 }

@@ -34,6 +34,7 @@ func userSet(environ []string, name string) bool {
 // applyNpmEnv gives the quiet variables of npm to the next steps of the job.
 // It keeps a variable that the job sets already. It records each change in
 // the manifest before the write, and it writes all new variables in one call.
+// The write is all or nothing: after a failure, no new manifest entry stays.
 // It gives one result for each variable.
 func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer) []Result {
 	const a = "npm_env"
@@ -46,29 +47,59 @@ func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer)
 		}
 		vars = append(vars, v)
 	}
-	var failed []Result
-	var ok [][2]string
-	for _, v := range vars {
-		if err := addChange(manifest, Change{Kind: changeEnv, Target: v[0], Value: v[1]}); err != nil {
-			failed = append(failed, Result{a, "failed", err.Error()})
-			continue
+	// The write is all or nothing. When a manifest write or the export
+	// fails, pit takes back the entries that it wrote, so that no entry stays
+	// for a variable that pit did not export.
+	var added []Change
+	rollback := func() {
+		for _, ch := range added {
+			removeChange(manifest, ch)
 		}
-		ok = append(ok, v)
 	}
-	results = append(results, failed...)
-	if len(ok) == 0 {
+	fail := func(err error) []Result {
+		rollback()
+		for range vars {
+			results = append(results, Result{a, "failed", err.Error()})
+		}
 		return results
 	}
-	printed, err := exportVars(c, out, ok)
-	for _, v := range ok {
-		switch {
-		case err != nil:
-			results = append(results, Result{a, "failed", err.Error()})
-		case printed:
-			results = append(results, Result{a, "applied", "set " + v[0] + "=" + v[1] + " (export lines printed)"})
-		default:
-			results = append(results, Result{a, "applied", "set " + v[0] + "=" + v[1]})
+	for _, v := range vars {
+		ch := Change{Kind: changeEnv, Target: v[0], Value: v[1]}
+		had := hasChange(manifest, ch)
+		if err := addChange(manifest, ch); err != nil {
+			return fail(err)
+		}
+		if !had {
+			added = append(added, ch)
 		}
 	}
+	if len(vars) == 0 {
+		return results
+	}
+	printed, err := exportVars(c, out, vars)
+	if err != nil {
+		return fail(err)
+	}
+	for _, v := range vars {
+		reason := "set " + v[0] + "=" + v[1]
+		if printed {
+			reason += " (export lines printed)"
+		}
+		results = append(results, Result{a, "applied", reason})
+	}
 	return results
+}
+
+// hasChange reports whether the manifest holds the change already.
+func hasChange(path string, ch Change) bool {
+	m, err := readManifest(path)
+	if err != nil {
+		return false
+	}
+	for _, old := range m.Changes {
+		if old == ch {
+			return true
+		}
+	}
+	return false
 }

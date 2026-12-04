@@ -192,7 +192,7 @@ func TestRevertOrderAndIdempotence(t *testing.T) {
 		t.Fatal(err)
 	}
 	rx := &fakeExec{}
-	res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+	res, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestRevertOrderAndIdempotence(t *testing.T) {
 		t.Errorf("manifest in the results folder: %v", err)
 	}
 	rx2 := &fakeExec{}
-	res, err = Revert(context.Background(), ci.Context{}, "test", rx2)
+	res, err = Revert(context.Background(), ci.Context{}, "test", rx2, &strings.Builder{})
 	if err != nil || len(rx2.calls) != 0 {
 		t.Errorf("second revert: err=%v calls=%v", err, rx2.calls)
 	}
@@ -237,7 +237,7 @@ func TestRevertFindsTheResultsFolderManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	rx := &fakeExec{}
-	if _, err := Revert(context.Background(), hosted(), "test", rx); err != nil {
+	if _, err := Revert(context.Background(), hosted(), "test", rx, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(rx.calls, []string{"sudo -n umount -- " + xd}) {
@@ -254,14 +254,14 @@ func TestRevertKeepsFailedEntriesForRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	rx := &fakeExec{failPref: []string{"sudo -n umount"}}
-	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err == nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{}); err == nil {
 		t.Fatal("want an error when umount fails")
 	}
 	if _, err := os.Stat(stateManifest()); err != nil {
 		t.Fatalf("manifest must stay for a retry: %v", err)
 	}
 	rx = &fakeExec{}
-	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -285,7 +285,7 @@ func TestRevertDropsEntriesThatPitCannotHaveMade(t *testing.T) {
 	 {"kind":"umount","target":"-a"}]}`
 	writeManifestFile(t, stateManifest(), body, 0o600)
 	rx := &fakeExec{}
-	res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+	res, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{})
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
@@ -321,7 +321,7 @@ func TestRevertRefusesAnUntrustedManifest(t *testing.T) {
 			setup(t, false)
 			writeManifestFile(t, stateManifest(), tc.body, tc.mode)
 			rx := &fakeExec{}
-			res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+			res, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{})
 			if err == nil {
 				t.Fatal("want an error")
 			}
@@ -348,7 +348,7 @@ func TestRevertRefusesASymlinkManifest(t *testing.T) {
 	if err := os.Symlink(target, stateManifest()); err != nil {
 		t.Skip("no symlink: ", err)
 	}
-	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}); err == nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}, &strings.Builder{}); err == nil {
 		t.Fatal("want an error for a symlink")
 	}
 }
@@ -367,7 +367,7 @@ func TestFailedMountLeavesNoEntry(t *testing.T) {
 		t.Fatalf("tmpfs = %+v", r)
 	}
 	rx := &fakeExec{}
-	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(rx.calls) != 0 {
@@ -461,7 +461,7 @@ func TestRevertKeepsAnEntryWhenTheUnitDoesNotStart(t *testing.T) {
 	setup(t, false)
 	writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"unmask","target":"snapd.service"}]}`, 0o600)
 	rx := &fakeExec{failPref: []string{"sudo -n systemctl start"}}
-	res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+	res, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{})
 	if err == nil || len(res) != 1 || res[0].Result != "failed" {
 		t.Fatalf("err = %v, results = %+v", err, res)
 	}
@@ -505,7 +505,7 @@ func TestTmpfsThroughASymlinkUsesTheResolvedPath(t *testing.T) {
 	// The mount table has the resolved path: revert must find it, also from the link.
 	writeMountInfo(t, mountLine(resolved, "tmpfs", "pit-undercut"))
 	rx := &fakeExec{}
-	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(rx.calls, []string{"sudo -n umount -- " + resolved}) {
@@ -562,7 +562,7 @@ func TestTmpfsMakesTheMissingMountPointAsTheUser(t *testing.T) {
 			writeMountInfo(t) // the umount removes the mount
 		}
 	}
-	res, err := Revert(context.Background(), ci.Context{}, "test", rx)
+	res, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +590,7 @@ func TestTmpfsKeepsAnExistingMountPoint(t *testing.T) {
 		t.Fatalf("manifest has an rmdir entry for an existing folder: %s", data)
 	}
 	writeMountInfo(t)
-	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}); err != nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); err != nil {
@@ -614,7 +614,7 @@ func TestRevertRmdirSafety(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	Revert(context.Background(), ci.Context{}, "test", &fakeExec{})
+	Revert(context.Background(), ci.Context{}, "test", &fakeExec{}, &strings.Builder{})
 	for _, d := range []string{notEmpty, mounted, base} {
 		if _, err := os.Stat(d); err != nil {
 			t.Errorf("%s was removed: %v", d, err)
@@ -665,7 +665,7 @@ func TestTmpfsFallsBackToSudoMkdirWithNoRmdir(t *testing.T) {
 	}
 	rx := &fakeExec{}
 	writeMountInfo(t)
-	if _, err := Revert(context.Background(), ci.Context{}, "test", rx); err != nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", rx, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range rx.calls {
@@ -694,7 +694,7 @@ func TestTmpfsRecordsEachFolderThatPitMade(t *testing.T) {
 		t.Errorf("manifest = %v, want %v", m.Changes, want)
 	}
 	writeMountInfo(t)
-	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}); err != nil {
+	if _, err := Revert(context.Background(), ci.Context{}, "test", &fakeExec{}, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(base, "a")); !os.IsNotExist(err) {
