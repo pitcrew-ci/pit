@@ -5,6 +5,7 @@ package undercut
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -76,6 +77,10 @@ func writeMountInfo(t *testing.T, lines ...string) {
 	old := mountInfoPath
 	mountInfoPath = p
 	t.Cleanup(func() { mountInfoPath = old })
+	// On a macOS host, isMountPoint reads statfs first. The fake table wins.
+	oldStat := statMount
+	statMount = func(string) (mountPoint, error) { return mountPoint{}, errors.New("the test uses the mount table") }
+	t.Cleanup(func() { statMount = oldStat })
 }
 
 func mountLine(dir, fstype, source string) string {
