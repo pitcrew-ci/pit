@@ -1,0 +1,47 @@
+name: seccomp-profiles
+
+# Each week: compare the embedded Moby seccomp profiles with Moby, and check
+# that the Docker version of each Linux runner label has an embedded profile.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Compare the profiles and the table with Moby
+        run: bash scripts/seccomp-profiles.sh check
+
+  runner-line:
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Check that the Docker version of the runner has a profile
+        run: |
+          PIT_DOCKER_VERSION="$(docker version --format '{{.Server.Version}}')"
+          test -n "$PIT_DOCKER_VERSION"
+          echo "Docker $PIT_DOCKER_VERSION"
+          export PIT_DOCKER_VERSION
+          go test ./internal/seccomp/ -run TestRunnerDockerLine -v

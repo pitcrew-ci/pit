@@ -121,6 +121,30 @@ func TestUndercutExecHelp(t *testing.T) {
 	}
 }
 
+func TestUndercutExecHelpNamesSeccomp(t *testing.T) {
+	out, err := runRoot(t, "undercut", "exec", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--seccomp", "no_new_privs", "PIT_SECCOMP=skip", `go test -exec "pit undercut exec --seccomp --" ./...`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help lacks %s:\n%s", want, out)
+		}
+	}
+}
+
+// A program that is not found stops pit before the install. Thus the test
+// process gets no filter.
+func TestUndercutExecSeccompNotFound(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PIT_SECCOMP", "skip")
+	if _, err := runRoot(t, "undercut", "exec", "--seccomp", "--", "no-such-program-xyz"); err == nil || ExitCode(err) != 127 {
+		t.Fatalf("err = %v, want exit code 127", err)
+	}
+	checkNoFilter(t)
+}
+
 func TestUndercutExecFolder(t *testing.T) {
 	t.Setenv("PIT_DIR", t.TempDir())
 	if _, err := runRoot(t, "undercut", "exec", "--", t.TempDir()); err == nil || ExitCode(err) != 126 {
@@ -231,5 +255,34 @@ func TestStableMtimeUsage(t *testing.T) {
 	}
 	if _, err := runRoot(t, "undercut", "stable-mtime", dir, dir); ExitCode(err) != 2 {
 		t.Errorf("two arguments: err = %v, want exit code 2", err)
+	}
+}
+
+func TestUndercutSeccompDaemonIsUsageError(t *testing.T) {
+	_, err := runRoot(t, "undercut", "--seccomp", "daemon")
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--seccomp daemon is not in this version; use file") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUndercutSeccompBadValue(t *testing.T) {
+	_, err := runRoot(t, "undercut", "--seccomp", "x")
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--seccomp must be off or file") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUndercutSeccompDefaultNeedsFile(t *testing.T) {
+	_, err := runRoot(t, "undercut", "--seccomp-default", "f")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err = %v, want exit code 2", err)
+	}
+}
+
+func TestUndercutRevertRejectsSeccomp(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	_, err := runRoot(t, "undercut", "--revert", "--seccomp", "file")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err = %v, want exit code 2", err)
 	}
 }

@@ -92,6 +92,12 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 			}
 			results = append(results, r)
 		}
+		seccompApplied := false
+		if o.Seccomp == "file" {
+			sr := applySeccomp(ctx, c, o, x, downgraded, out)
+			results = append(results, sr...)
+			seccompApplied = len(sr) > 0 && sr[0].Result == "applied"
+		}
 		manifest := ManifestPath(c)
 		for _, t := range o.Tmpfs {
 			action := "tmpfs"
@@ -129,13 +135,27 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 				if bins == nil {
 					bins = []string{"go", "docker"}
 				}
-				results = append(results, staticCheck(bins)...)
+				sc := staticCheck(bins)
+				if seccompApplied {
+					for i := range sc {
+						// The exec filter does not reach containers, so docker gets no hint.
+						if !strings.HasPrefix(sc[i].Reason, "docker: ") {
+							sc[i].Reason += SeccompHint
+						}
+					}
+				}
+				results = append(results, sc...)
 			case "macos":
 				if bins == nil {
 					bins = []string{"postgres", "mysqld", "redis-server", "python3", "node", "go"}
 				}
 				results = append(results, injectCheck(ctx, x, bins)...)
 			}
+		}
+	} else if o.Seccomp == "file" {
+		// No permit for this call: clear a stale permit of an earlier call.
+		if _, err := exportVars(c, out, [][2]string{{"PIT_SECCOMP", ""}, {"PIT_SECCOMP_PROFILE", ""}}); err != nil {
+			return results, err
 		}
 	}
 

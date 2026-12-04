@@ -11,14 +11,15 @@ import (
 	"strings"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
+	"github.com/pitcrew-ci/pit/internal/seccomp"
 	"github.com/pitcrew-ci/pit/internal/undercut"
 	"github.com/spf13/cobra"
 )
 
 func newUndercutExecCmd(version string) *cobra.Command {
-	var inherit bool
+	var inherit, withSeccomp bool
 	cmd := &cobra.Command{
-		Use:   "exec [--inherit] -- COMMAND [ARGUMENT...]",
+		Use:   "exec [--inherit] [--seccomp] -- COMMAND [ARGUMENT...]",
 		Short: "Start one program with the no-sync library.",
 		Long: `Start one program with the no-sync library.
 
@@ -36,11 +37,29 @@ program with the hardened runtime.
 When PIT_NOSYNC_LIB is not set (the durable profile, a pull request from a
 fork) or the library is refused, pit starts the program without the library.
 
+With --seccomp on Linux, pit also installs the no-sync seccomp filter before
+it starts the program. The filter makes fsync, fdatasync, syncfs, sync,
+sync_file_range and msync return 0 with no work. pit installs the filter
+only when PIT_SECCOMP=skip is set, which pit undercut --seccomp file writes.
+Without this permit, pit starts the program without the filter. The program
+and each child of it keep the filter, also after exec. No process can remove
+it. Put the filter around the test command only.
+
+The filter has two modes. As root, the mode is root, and sudo works in the
+tree. Else pit sets NO_NEW_PRIVS, and the mode is no_new_privs. When a parent
+set NO_NEW_PRIVS before, the mode is no_new_privs also for root. In the mode
+no_new_privs, sudo, su and other set-user-ID programs in the tree fail.
+To get the mode root, use sudo -E pit undercut exec --seccomp -- COMMAND.
+When the kernel refuses the filter, pit starts the program without it. When
+the filter is installed but fsync(-1) does not return 0, pit does not start
+the program.
+
 Exit codes: the exit code of the program; 127 when the program is not found;
 126 when pit cannot start it; 2 when there is no command.`,
 		Example: `  pit undercut exec -- postgres -D "$PGDATA"
   pit undercut exec --inherit -- "$(brew --prefix)/bin/python3" -m pytest
-  go test -exec "pit undercut exec --" ./...`,
+  go test -exec "pit undercut exec --" ./...
+  go test -exec "pit undercut exec --seccomp --" ./...`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
 				return usageErr(undercut.ErrNoCommand)
@@ -88,6 +107,14 @@ Exit codes: the exit code of the program; 127 when the program is not found;
 					}
 				}
 			}
+			stop := false
+			if withSeccomp {
+				// Install locks this goroutine to its thread. execve below
+				// runs on the same goroutine.
+				var r undercut.Result
+				r, stop = undercut.ExecSeccomp(osName, runtime.GOARCH, os.Environ(), seccomp.Install)
+				plan.Results = append(plan.Results, r)
+			}
 			for i := range plan.Results {
 				plan.Results[i].Reason = ci.Scrub(plan.Results[i].Reason, os.Getenv)
 			}
@@ -96,6 +123,10 @@ Exit codes: the exit code of the program; 127 when the program is not found;
 			}
 			for _, r := range plan.Results {
 				fmt.Fprintf(errOut, "pit undercut exec: %s: %s\n", r.Result, r.Reason)
+			}
+			if stop {
+				// The loop above printed the reason. Silent stops a second print.
+				return &ExitError{Code: 126, Err: errors.New(plan.Results[len(plan.Results)-1].Reason), Silent: true}
 			}
 			if err := execve(plan.Path, plan.Argv, plan.Env); err != nil {
 				err = fmt.Errorf("cannot start %s: %w", plan.Argv[0], err)
@@ -107,6 +138,7 @@ Exit codes: the exit code of the program; 127 when the program is not found;
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&withSeccomp, "seccomp", false, "Linux: install the no-sync seccomp filter for the command and its children (needs pit undercut --seccomp file)")
 	cmd.Flags().BoolVar(&inherit, "inherit", false, "macOS: keep the library for one more program, for a launcher such as the Homebrew python3")
 	// The flags of pit end at the command name.
 	cmd.Flags().SetInterspersed(false)

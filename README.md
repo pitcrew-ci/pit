@@ -114,6 +114,12 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   the process that reads it, so use an absolute path. A new `pit undercut` call
   outside GitHub Actions removes the old record files (`PID-number.rec`) and
   `.last-convert` in its nosync folder. `pit undercut --revert` writes no run id.
+- `--seccomp off|file`. `off` is the default. `file` is Linux only. It writes
+  the profile file `seccomp-nosync.json` in the results folder, for
+  containers, and gives the permit for `pit undercut exec --seccomp`. See
+  "Seccomp no-sync filter" below. It needs `--nosync skip`.
+- `--seccomp-default FILE` uses a Docker default seccomp profile that you give,
+  in place of the profile that pit embeds. It needs `--seccomp file`.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
   On macOS, pit makes a RAM disk with `hdiutil`, makes an HFS+ file system on it
   and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
@@ -149,6 +155,97 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 
 Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a usage error.
 
+#### Seccomp no-sync filter
+
+`pit undercut --seccomp file` sets up a filter that makes `fsync`,
+`fdatasync`, `syncfs`, `sync`, `sync_file_range` and `msync` return 0 with no
+work. It has two targets:
+
+- A container that a step starts. pit writes a Docker seccomp profile.
+- A host program and its children, for example `go test`. See
+  "pit undercut exec".
+
+The command makes two actions and two variables:
+
+| Action | Meaning | Variable |
+| --- | --- | --- |
+| `seccomp` | The permit for the host filter | `PIT_SECCOMP=skip` |
+| `seccomp_profile` | The profile file for containers | `PIT_SECCOMP_PROFILE=PATH` |
+
+pit writes the variables to `GITHUB_ENV`, or prints `export` lines, as it does
+for `PIT_NOSYNC_LIB`. The action `seccomp` does not need Docker. A host
+without Docker gets `seccomp applied` and `seccomp_profile skipped`. When
+`seccomp` is not `applied`, pit gives both variables an empty value, so that
+an old permit does not stay. `--strict` treats a skipped or failed seccomp
+action as it treats `--tmpfs`.
+
+The action `seccomp` is `skipped` in four cases. The system is not Linux.
+The architecture is not amd64 or arm64. You gave `--nosync off`. The nosync
+mode is `count`. The mode `count` measures the times of the sync calls, and
+the filter changes them. With the profile `durable`, pit makes no record. On a
+persistent runner, pit uses the mode `count` unless you give
+`--allow-persistent`. Thus a persistent runner gets no permit and no profile
+file without `--allow-persistent`.
+
+Use the profile file with `docker run`:
+
+```sh
+# Earlier step:
+pit undercut --seccomp file
+# Later step:
+docker run --security-opt "seccomp=$PIT_SECCOMP_PROFILE" IMAGE
+```
+
+Use it with Docker Compose:
+
+```yaml
+services:
+  db:
+    image: IMAGE
+    security_opt: ["seccomp=${PIT_SECCOMP_PROFILE}"]
+```
+
+Compose 2.38.2 fails when `PIT_SECCOMP_PROFILE` is not set. It prints a
+warning and then a panic text. It exits with code 2 and starts no container
+(bench run 47308322077). Run `pit undercut --seccomp file` first, in an earlier
+step of the same job.
+
+In GitHub Actions, pit writes the variables to `GITHUB_ENV`. They reach later
+steps only. Outside GitHub Actions, run `eval "$(pit undercut --seccomp file)"`
+to set them in your shell. When both commands share one `run:` step, the
+variables are empty. Then `docker run` gets `seccomp=` with no path, and Compose
+fails.
+
+The profile is a copy of the Docker default profile of the Docker server
+version, with one change. The six calls return 0 in place of the default
+action. pit reads the version with `docker version`. A Docker line that the
+embedded table does not hold gives `seccomp_profile skipped`. Then use
+`--seccomp-default FILE`. A Docker package of a Linux distribution can carry a
+changed default profile. Pit cannot read the built-in profile of a daemon.
+Only Docker 28.0 has a measurement.
+
+Use the profile only on throwaway CI machines. See "Safety".
+
+Not covered:
+
+- Only containers that a step starts get the profile. `services:` and
+  `container:` of a workflow start before the first step, so no step can write
+  the file first.
+- Testcontainers has no variable for a security option. The bench did not measure this.
+- A container with `--privileged` or with its own seccomp option.
+- The `pit garage` presets. They already have the gain: on top of a preset,
+  the profile changed the time by -1 to +3 % (elasticsearch and opensearch: 6
+  to 13 % faster) in bench run 47308322077.
+
+The bench measured containers on `ubuntu-24.04` and `ubuntu-24.04-arm` with
+Docker 28.0.4 (bench runs 47286913485, 47293266165 and 47308322077). The
+results:
+
+- postgres with `fsync=on` and pgbench: +37 % tps on x64 and +84 % on arm.
+  `pgbench -i` time: -60 % on x64 and -55 % on arm.
+- sqlite3 on musl, 1,000 inserts: -81 % on x64 and -90 % on arm.
+- A static Go program with 2,000 `fsync` calls: -99 % on x64 and on arm.
+
 #### pit undercut exec
 
 ```sh
@@ -172,9 +269,83 @@ they are not set. Then pit replaces itself with the program.
 - `--inherit` (macOS) sets `NOSYNC_INHERIT=1`: the library stays for one more
   program. Use it for a launcher, for example the Homebrew `python3`.
 - pit never writes `DYLD_INSERT_LIBRARIES` to `GITHUB_ENV`.
+- `--seccomp` (Linux) installs the no-sync seccomp filter for the program and
+  its children. See below.
 
 Exit codes: the exit code of the program, 127 when the program is not found,
 126 when pit cannot start it, 2 when there is no command.
+
+##### pit undercut exec --seccomp
+
+```sh
+# Earlier step (outside GitHub Actions: eval "$(pit undercut --seccomp file)"):
+pit undercut --seccomp file
+# Later step:
+go test -exec "pit undercut exec --seccomp --" ./...
+pit undercut exec --seccomp -- ./integration-tests
+```
+
+`pit undercut exec --seccomp -- COMMAND` runs COMMAND under a seccomp filter.
+The filter makes `fsync`, `fdatasync`, `syncfs`, `sync`, `sync_file_range` and
+`msync` return 0 with no work. pit prints one result line, for example
+`applied: seccomp filter, x86_64, no_new_privs`. The architecture is `x86_64`
+or `aarch64`. The last word is the mode.
+
+- Permit. pit installs the filter only when `PIT_SECCOMP=skip` is set. Run
+  `pit undercut --seccomp file` first. Without the permit, pit starts the
+  command with no filter and prints
+  `skipped: seccomp: run pit undercut --seccomp file first`.
+- Children. The command and each child of it keep the filter, also after
+  `exec`. No process can remove it. This is why the filter reaches a test
+  binary that `go test` starts. A program that the tree only talks to, such
+  as the Docker daemon and its containers, is outside the filter. A
+  `docker run` in the tree gives a container without the filter. Use
+  `PIT_SECCOMP_PROFILE` for the container.
+- Wrap the test command only. Do not put the filter around a whole job step.
+- Mode `no_new_privs`. When pit runs as a user, it sets `NO_NEW_PRIVS`
+  before it installs the filter. Then `sudo`, `su` and other set-user-ID
+  programs in the tree fail. `sudo` prints
+  `The "no new privileges" flag is set, which prevents sudo from running as
+  root.` (bench run 47412630087).
+- Mode `root`. When pit runs as root, the filter needs no `NO_NEW_PRIVS`, and
+  `sudo` works in the tree. Run
+  `sudo -E pit undercut exec --seccomp -- COMMAND` to get this mode. When a
+  parent set `NO_NEW_PRIVS` before, the mode is `no_new_privs` also for root.
+- When the kernel refuses the filter, pit starts the command without it.
+  Then pit prints `skipped: seccomp: the kernel refused the filter: ERROR`.
+  When the filter is installed but `fsync(-1)` does not return 0, pit does not
+  start the command. It exits with 126.
+- The library of `PIT_NOSYNC_LIB` and the filter work together.
+- Use the filter only on throwaway CI machines. See "Safety".
+
+Measured on `ubuntu-24.04` and `ubuntu-24.04-arm` in bench run 47412630087
+(`pitcrew-ci/bench`, `experiments/seccomp-exec`, n = 15 for each variant). The
+run timed a Go prototype of the same filter, not `pit undercut exec --seccomp`:
+
+| Workload | Label | Without the filter | With the filter |
+| --- | --- | --- | --- |
+| `go test` with 2,000 `fsync` calls | `ubuntu-24.04` | 425 ms | 122 ms (-71 %) |
+| `go test` with 2,000 `fsync` calls | `ubuntu-24.04-arm` | 1081 ms | 151 ms (-86 %) |
+
+`go build` and `npm ci` of two pinned public projects changed by -2.9 % to
++0.8 % in the same run. The run cannot tell this from noise.
+
+Limits:
+
+- A real test suite gains less than the loop of 2,000 `fsync` calls. The bench
+  did not measure this gain.
+- The mode `no_new_privs` stops `sudo` (see above).
+- The bench did not measure a browser sandbox (Chrome) on arm64. The check on
+  `ubuntu-24.04-arm` used Firefox, and its sandbox did not run in full. On
+  `ubuntu-24.04`, Chrome with its sandbox exited with 0 (run 47412630087).
+- The filter lists the native calls of x86_64 and aarch64 only. A program that
+  uses another architecture mode runs without the filter. This includes 32-bit
+  ARM programs. The calls `sync_file_range2` and `arm_sync_file_range` exist
+  only for 32-bit ARM and ppc64le programs. Native arm64 has no
+  `sync_file_range2`. Its number 84 is `sync_file_range`, and the filter stops
+  it. The container profile keeps the two calls allowed. A 32-bit ARM or
+  ppc64le program that uses them can still flush data. The bench did not
+  measure this.
 
 #### pit undercut stable-mtime
 
@@ -228,6 +399,7 @@ On a persistent runner and without `--allow-persistent`:
 
 - pit skips `--tmpfs` and `--hygiene` and records a skipped action with the reason.
 - pit uses the `--nosync` mode `count` in place of `skip`. A crash with skip mode can leave a bad local cache. The nosync library changes only the environment of the job, so it stays on.
+- pit gives no seccomp permit and writes no seccomp profile file. The nosync mode `count` skips the action `seccomp`. This holds also for `--seccomp file`. Give `--allow-persistent` to get them.
 
 pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it. On macOS, the Spotlight setting stays after a reboot. A RAM disk does not, but its manifest entry stays until `pit undercut --revert` drops it.
 
@@ -564,6 +736,37 @@ a failure with `--strict` or a failure of `export`, 2 for a usage error.
   `blob` does not have this risk for files that git tracks, if you run it
   directly after the checkout, before a step changes tracked files. The time
   comes from the committed content.
+- `--seccomp file` and `pit undercut exec --seccomp` change durability. A sync
+  call returns 0, and the data that the call would flush is not safe on a
+  crash. Use them only on throwaway CI machines. The filter is not a security
+  sandbox.
+  - An error that the kernel reports through `fsync` (EIO, ENOSPC) is hidden.
+    `fsync` on a bad file descriptor returns 0, not EBADF (bench run
+    47308322077).
+  - A program crash or a container stop loses no data. A kernel stop or a VM
+    stop before the write-back loses data.
+  - The filter cannot count calls. `pit summary` shows no saving for it.
+  - A fork pull request and a persistent runner get no permit (see
+    "Persistent runners").
+  - Write methods and the filter, from bench run 47308322077
+    (`ubuntu-24.04` and `ubuntu-24.04-arm`):
+
+    | Method | Does the filter stop it? |
+    | --- | --- |
+    | `fsync` | Yes |
+    | `fdatasync` | Yes |
+    | `syncfs` | Yes |
+    | `msync` | Yes |
+    | `sync_file_range` | Yes |
+    | `O_SYNC` | No |
+    | `O_DSYNC` | No |
+    | `RWF_SYNC` | No |
+    | `RWF_DSYNC` | No |
+    | `O_DIRECT` | No |
+    | io_uring `fsync` | No on the host. In a container, `io_uring_setup` fails with EPERM. The Docker 28.0.4 default profile refuses it |
+
+    The host rows came from a Python libseccomp wrapper with the same six
+    calls, not from the `pit` filter. The bench did not measure the `pit` filter for them.
 - Downloads are pinned by tag and checked against `SHA256SUMS`. If a sum
   does not match, pit deletes the file, never loads it, and writes an ERROR log record.
 - pit never writes `/etc/ld.so.preload`. It never records secrets, host
@@ -575,12 +778,14 @@ a failure with `--strict` or a failure of `export`, 2 for a usage error.
 go test ./...
 bash scripts/semconv.sh check      # needs Docker
 bash scripts/semconv.sh generate   # writes internal/semconv and docs/attributes.md
+bash scripts/seccomp-profiles.sh check   # needs network access; compares the embedded Docker profiles with Moby
 ```
 
 ## Credits
 
 - [libeatmydata](https://github.com/stewartsmith/libeatmydata) by Stewart
   Smith is the idea behind libnosync.
+- [Moby](https://github.com/moby/moby): pit embeds copies of its default seccomp profile (Apache-2.0). See NOTICE.
 - [OpenTelemetry](https://opentelemetry.io): OTLP, semantic conventions and Weaver.
 - Related repositories: `pitcrew-ci/libnosync` and `pitcrew-ci/runner-probe`.
 
