@@ -75,6 +75,32 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 
 Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a usage error.
 
+#### pit undercut exec
+
+```sh
+pit undercut exec -- postgres -D "$PGDATA"
+go test -exec "pit undercut exec --" ./...
+```
+
+`pit undercut exec -- COMMAND [ARGUMENT...]` starts one program with the
+library of `PIT_NOSYNC_LIB`. On Linux it sets `LD_PRELOAD`. On macOS it sets
+`DYLD_INSERT_LIBRARIES`. It sets `NOSYNC_MODE=skip` and `NOSYNC_DIR` only when
+they are not set. Then pit replaces itself with the program.
+
+- When `PIT_NOSYNC_LIB` is not set (the `durable` profile, a pull request from
+  a fork), pit starts the program without the library.
+- On macOS, pit runs the inject check first. pit does not insert the library
+  into a system program, a script with a system interpreter, an `arm64e`
+  program or a program with the hardened runtime. The library removes itself
+  when it loads, so the programs that the program starts do not get it. A
+  forked child keeps it.
+- `--inherit` (macOS) sets `NOSYNC_INHERIT=1`: the library stays for one more
+  program. Use it for a launcher, for example the Homebrew `python3`.
+- pit never writes `DYLD_INSERT_LIBRARIES` to `GITHUB_ENV`.
+
+Exit codes: the exit code of the program, 127 when the program is not found,
+126 when pit cannot start it, 2 when there is no command.
+
 #### Persistent runners
 
 Host changes (`--tmpfs` mounts, `--hygiene` stop and mask of units) stay after the job. On a runner that lives after the job, they change all later jobs.

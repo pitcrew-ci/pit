@@ -99,6 +99,6 @@ ends with the job, for example an ARC pod.`,
 	f.BoolVar(&persistent, "allow-persistent", false, "allow host changes (tmpfs, hygiene) and nosync skip on a persistent runner")
 	f.BoolVar(&persistent, "ephemeral", false, "same as --allow-persistent: this runner ends with the job (also PIT_RUNNER_EPHEMERAL=1)")
 	f.BoolVar(&revert, "revert", false, "undo the host changes that pit recorded (safe to repeat)")
-	cmd.AddCommand(newUndercutSelftestCmd())
+	cmd.AddCommand(newUndercutSelftestCmd(), newUndercutExecCmd(version))
 	return cmd
 }

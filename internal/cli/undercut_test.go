@@ -81,3 +81,38 @@ func TestUndercutSelftestChild(t *testing.T) {
 		t.Error("the help shows the hidden command")
 	}
 }
+
+func TestUndercutExecNoCommand(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	for _, args := range [][]string{{"undercut", "exec"}, {"undercut", "exec", "--"}, {"undercut", "exec", "--inherit", "--"}} {
+		if _, err := runRoot(t, args...); err == nil || ExitCode(err) != 2 {
+			t.Errorf("%v: err = %v, want exit code 2", args, err)
+		}
+	}
+}
+
+func TestUndercutExecNotFound(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	if _, err := runRoot(t, "undercut", "exec", "--", "no-such-program-pitcrew"); err == nil || ExitCode(err) != 127 {
+		t.Fatalf("err = %v, want exit code 127", err)
+	}
+	// A file that is not executable gives 126.
+	p := filepath.Join(t.TempDir(), "data")
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runRoot(t, "undercut", "exec", "--", p); err == nil || ExitCode(err) != 126 {
+		t.Fatalf("err = %v, want exit code 126", err)
+	}
+}
+
+func TestUndercutExecHelp(t *testing.T) {
+	out, err := runRoot(t, "undercut", "exec", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "--inherit") {
+		t.Errorf("help lacks --inherit:\n%s", out)
+	}
+}

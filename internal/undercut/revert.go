@@ -165,7 +165,7 @@ func Revert(ctx context.Context, c ci.Context, version string, x Exec) ([]Result
 		results[i].Reason = ci.Scrub(results[i].Reason, os.Getenv)
 	}
 	// The record has no profile: a revert run is not a profile.
-	if err := record(c, Options{Version: version}, results); err != nil && firstErr == nil {
+	if err := Record(c, Options{Version: version}, results); err != nil && firstErr == nil {
 		firstErr = err
 	}
 	return results, firstErr

@@ -138,7 +138,7 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 	for i := range results {
 		results[i].Reason = ci.Scrub(results[i].Reason, os.Getenv)
 	}
-	if err := record(c, o, results); err != nil {
+	if err := Record(c, o, results); err != nil {
 		return results, err
 	}
 	if o.Strict {
@@ -169,7 +169,10 @@ func kv(k, v string) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
 }
 
-func record(c ci.Context, o Options, results []Result) error {
+// Record appends one log record for each result to the results file, with
+// the scope pit.undercut. A call with no profile (revert, exec) writes no
+// profile and no run id.
+func Record(c ci.Context, o Options, results []Result) error {
 	now := uint64(time.Now().UnixNano())
 	var logs []*logspb.LogRecord
 	// Outside GitHub Actions, the results file lives after the job. A run id
