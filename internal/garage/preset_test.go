@@ -209,3 +209,26 @@ func TestOldFormatsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// A registry other than Docker Hub can have no latest tag
+// (docker.elastic.co has none). Such an image needs a default tag.
+func TestPresetImageDefaultTag(t *testing.T) {
+	es, err := Get("elasticsearch", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if es.Image != "docker.elastic.co/elasticsearch/elasticsearch:8.19.26" {
+		t.Fatalf("elasticsearch default image %q", es.Image)
+	}
+	es, _ = Get("elasticsearch", "9.5.7")
+	if es.Image != "docker.elastic.co/elasticsearch/elasticsearch:9.5.7" {
+		t.Fatalf("elasticsearch with --version: %q", es.Image)
+	}
+	for _, n := range Names() {
+		p, _ := Get(n, "")
+		first, _, _ := strings.Cut(p.Image, "/")
+		if strings.ContainsAny(first, ".:") && imageTag(p.Image) == "" {
+			t.Errorf("%s: image %q is not on Docker Hub and has no tag", n, p.Image)
+		}
+	}
+}

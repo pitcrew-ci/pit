@@ -28,8 +28,11 @@ const CINote = "For CI only. Never use these settings in production."
 
 // Preset is one set of CI settings for a service.
 type Preset struct {
-	Name  string            `yaml:"-"`
-	Image string            `yaml:"image"`
+	Name  string `yaml:"-"`
+	Image string `yaml:"image"`
+	// Tag is the default image tag. It is empty for an image with a
+	// usable latest tag. --version replaces it.
+	Tag   string            `yaml:"tag"`
 	Args  []string          `yaml:"args"`
 	Env   map[string]string `yaml:"env"`
 	Tmpfs []string          `yaml:"tmpfs"`
@@ -82,6 +85,7 @@ func Names() []string {
 var versionRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 
 // Get returns a preset. A non-empty version is added to the image as a tag.
+// With no version, the default tag of the preset (if any) is added.
 func Get(name, version string) (Preset, error) {
 	m, err := load()
 	if err != nil {
@@ -96,6 +100,8 @@ func Get(name, version string) (Preset, error) {
 			return Preset{}, fmt.Errorf("invalid version %q (use the characters A-Z a-z 0-9 . _ - and at most 128 of them)", version)
 		}
 		p.Image += ":" + version
+	} else if p.Tag != "" {
+		p.Image += ":" + p.Tag
 	}
 	p.Version = version
 	return p, nil

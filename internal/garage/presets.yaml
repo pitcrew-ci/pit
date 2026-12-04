@@ -64,6 +64,8 @@ mongodb:
   conf: ["storage:", "  wiredTiger:", "    engineConfig:", "      cacheSizeGB: 0.5"]
 elasticsearch:
   image: docker.elastic.co/elasticsearch/elasticsearch
+  # docker.elastic.co has no latest tag.
+  tag: "8.19.26"
   env:
     discovery.type: "single-node"
     ingest.geoip.downloader.enabled: "false"
