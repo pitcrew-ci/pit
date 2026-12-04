@@ -310,7 +310,8 @@ func TestInspectScript(t *testing.T) {
 }
 
 func TestInspectHardened(t *testing.T) {
-	p := writeFile(t, "prog", thinMacho(macho.CpuArm64, subArm64All))
+	// Inspect gives codesign the resolved path (/private/var on macOS).
+	p, _ := filepath.EvalSymlinks(writeFile(t, "prog", thinMacho(macho.CpuArm64, subArm64All)))
 	x := &fakeExec{outputs: map[string]string{
 		"codesign -d --verbose=4 " + p:            "CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+0 location=embedded\n",
 		"codesign -d --entitlements - --xml " + p: "",

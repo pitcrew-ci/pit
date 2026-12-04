@@ -37,6 +37,16 @@ func topMount(dir string) (fstype, source string, found bool, err error) {
 	return fstype, source, found, nil
 }
 
+// isMountPoint reports whether dir is a mount point. On macOS it reads
+// statfs(2); on Linux it reads the mount table.
+func isMountPoint(dir string) (bool, error) {
+	if m, err := statMount(dir); err == nil {
+		return m.On == dir, nil
+	}
+	_, _, found, err := topMount(dir)
+	return found, err
+}
+
 // unescapeMount decodes the octal escapes (\040 for a space) of mountinfo.
 func unescapeMount(s string) string {
 	if !strings.Contains(s, `\`) {
