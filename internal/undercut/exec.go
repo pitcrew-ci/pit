@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // ErrNoCommand is the error of PrepareExec for an empty command.
@@ -44,7 +46,10 @@ func PrepareExec(osName string, argv, env []string, resultsDir string, inherit b
 		return ExecPlan{}, ErrNoCommand
 	}
 	path, err := lookPath(argv[0])
-	if errors.Is(err, fs.ErrPermission) {
+	if errors.Is(err, exec.ErrDot) {
+		return ExecPlan{}, fmt.Errorf("%w: %s: found only in the current folder through PATH; give a path, for example ./%s", ErrNotFound, argv[0], argv[0])
+	}
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EISDIR) {
 		return ExecPlan{}, fmt.Errorf("%w: %s: %w", ErrNotExecutable, argv[0], err)
 	}
 	if err != nil {
@@ -107,7 +112,7 @@ func PrepareExec(osName string, argv, env []string, resultsDir string, inherit b
 	value := lib
 	if old := envValue(plan.Env, pv); old != "" {
 		value = old
-		if !hasField(old, lib) {
+		if !hasEntry(old, lib, osName) {
 			value = lib + sep + old
 		}
 	}

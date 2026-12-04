@@ -196,7 +196,14 @@ func inspect(ctx context.Context, x Exec, path string, followScript bool) (Verdi
 	if err != nil {
 		return VerdictOK, "" // not a Mach-O file
 	}
-	if hostArch == "arm64" && arm64e && !hasCPU(cpus, macho.CpuArm64) {
+	// An amd64 pit under Rosetta starts the command as a native program.
+	arch := hostArch
+	if arch == "amd64" {
+		if out, err := x.Output(ctx, "sysctl", "-n", "sysctl.proc_translated"); err == nil && strings.TrimSpace(string(out)) == "1" {
+			arch = "arm64"
+		}
+	}
+	if arch == "arm64" && arm64e && !hasCPU(cpus, macho.CpuArm64) {
 		return VerdictArch, reasonArch
 	}
 	details, err1 := x.Output(ctx, "codesign", "-d", "--verbose=4", resolved)

@@ -13,7 +13,8 @@ import (
 )
 
 // selfTestTimeout is the longest time that the self-test child can run.
-const selfTestTimeout = 30 * time.Second
+// Tests change it.
+var selfTestTimeout = 30 * time.Second
 
 // SelfTest is the load self-test of the macOS library. It starts
 // "<self> undercut selftest <dir>" with the library inserted, in count mode,
@@ -43,6 +44,8 @@ func SelfTest(ctx context.Context, x Exec, self, lib, dir string, env []string) 
 	defer cancel()
 	out, code, err := x.OutputEnv(ctx, childEnv, self, "undercut", "selftest", dir)
 	switch {
+	case ctx.Err() == context.DeadlineExceeded:
+		return false, "the load self-test timed out after " + selfTestTimeout.String()
 	case err != nil:
 		return false, "cannot start the load self-test: " + err.Error()
 	case code == -1:

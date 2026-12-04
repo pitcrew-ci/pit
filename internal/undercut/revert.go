@@ -24,12 +24,19 @@ const (
 	changeUnmask = "unmask" // Target is a unit of HygieneUnits
 	changeUmount = "umount" // Target is a directory with a tmpfs of pit
 	changeRmdir  = "rmdir"  // Target is a mount point that pit made
+	// changeRamdisk: Target is the mount point of a macOS RAM disk, and
+	// Device is the device that pit attached.
+	changeRamdisk = "ramdisk"
+	// changeSpotlight: Target is a macOS volume where pit stopped Spotlight
+	// indexing.
+	changeSpotlight = "spotlight"
 )
 
 // Change is one host change that pit made and that --revert can undo.
 type Change struct {
 	Kind   string `json:"kind"`
 	Target string `json:"target"`
+	Device string `json:"device,omitempty"`
 }
 
 type manifest struct {
@@ -254,8 +261,89 @@ func revertOne(ctx context.Context, x Exec, ch Change) Result {
 			return Result{"revert_umount", "failed", "could not unmount " + target}
 		}
 		return Result{"revert_umount", "applied", "unmounted " + target}
+	case changeRamdisk:
+		return revertRamdisk(ctx, x, ch)
+	case changeSpotlight:
+		return revertSpotlight(ctx, x, ch.Target)
 	}
 	return Result{"revert", "skipped", "entry dropped: unknown kind " + quoteTarget(ch.Kind)}
+}
+
+// mountedOn returns the folder where dev is mounted, from the text of mount.
+// A line has the form "/dev/disk4 on /private/tmp/x (hfs, local, ...)".
+func mountedOn(mountText, dev string) string {
+	for _, line := range strings.Split(mountText, "\n") {
+		rest, ok := strings.CutPrefix(line, dev+" on ")
+		if !ok {
+			continue
+		}
+		if i := strings.LastIndex(rest, " ("); i >= 0 {
+			rest = rest[:i]
+		}
+		return rest
+	}
+	return ""
+}
+
+// revertRamdisk unmounts and detaches a RAM disk that pit made. It acts only
+// on a device of a ram:// image in hdiutil info that is mounted on the
+// recorded folder or is not mounted.
+func revertRamdisk(ctx context.Context, x Exec, ch Change) Result {
+	const a = "revert_ramdisk"
+	if !filepath.IsAbs(ch.Target) || filepath.Clean(ch.Target) != ch.Target {
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(ch.Target) + " is not a clean absolute path"}
+	}
+	if !ramDevice.MatchString(ch.Device) {
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(ch.Device) + " is not a disk device"}
+	}
+	info, err := x.Output(ctx, "hdiutil", "info")
+	if err != nil {
+		return Result{a, "failed", "cannot read hdiutil info"}
+	}
+	if !ramImages(string(info))[ch.Device] {
+		return Result{a, "skipped", ch.Device + " is not an attached RAM disk"}
+	}
+	mt, err := x.Output(ctx, "mount")
+	if err != nil {
+		return Result{a, "failed", "cannot read the mount table"}
+	}
+	on := mountedOn(string(mt), ch.Device)
+	if on != "" && on != ch.Target {
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " is mounted on " + on + ", not on " + ch.Target}
+	}
+	if on != "" {
+		if err := x.Run(ctx, "sudo", "-n", "umount", ch.Target); err != nil {
+			return Result{a, "failed", "could not unmount " + ch.Target}
+		}
+	}
+	if err := x.Run(ctx, "hdiutil", "detach", ch.Device); err != nil {
+		return Result{a, "failed", "could not detach " + ch.Device}
+	}
+	return Result{a, "applied", "unmounted " + ch.Target + " and detached " + ch.Device}
+}
+
+// revertSpotlight starts Spotlight indexing again on one volume where pit
+// stopped it.
+func revertSpotlight(ctx context.Context, x Exec, vol string) Result {
+	const a = "revert_spotlight"
+	if !filepath.IsAbs(vol) || filepath.Clean(vol) != vol {
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(vol) + " is not a clean absolute path"}
+	}
+	out, err := x.Output(ctx, "mdutil", "-s", "-a")
+	if err != nil {
+		return Result{a, "failed", "cannot read the Spotlight state"}
+	}
+	state, ok := spotlightStates(string(out))[vol]
+	switch {
+	case !ok:
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(vol) + " is not a volume in mdutil -s -a"}
+	case state:
+		return Result{a, "skipped", "Spotlight indexing is already on for " + vol}
+	}
+	if err := x.Run(ctx, "sudo", "-n", "mdutil", "-i", "on", vol); err != nil {
+		return Result{a, "failed", "could not start Spotlight indexing on " + vol}
+	}
+	return Result{a, "applied", "started Spotlight indexing on " + vol}
 }
 
 // revertRmdir removes a mount point that pit made. The manifest holds this

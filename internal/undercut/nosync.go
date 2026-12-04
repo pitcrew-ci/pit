@@ -128,6 +128,21 @@ func clearOldRecords(dir string) {
 // recName matches the name of a libnosync record file: PID-number.rec.
 var recName = regexp.MustCompile(`^[0-9]+-[0-9]+\.rec$`)
 
+// hasEntry reports whether a preload value already holds path. A
+// DYLD_INSERT_LIBRARIES value (macos) splits at a colon only; an LD_PRELOAD
+// value splits at a space or a colon.
+func hasEntry(value, path, osName string) bool {
+	if osName == "macos" {
+		for _, f := range strings.Split(value, ":") {
+			if f == path {
+				return true
+			}
+		}
+		return false
+	}
+	return hasField(value, path)
+}
+
 // hasField reports whether the LD_PRELOAD value already holds path.
 func hasField(value, path string) bool {
 	for _, f := range strings.FieldsFunc(value, func(r rune) bool { return r == ' ' || r == ':' }) {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
@@ -195,5 +196,19 @@ func TestNosyncMacOSPathWithColon(t *testing.T) {
 	x = selfTestExec(t, 0, true, "sync ok\nchild 0\n")
 	if r, _ := runMacOS(t, x); r.Result != "applied" {
 		t.Fatalf("space: result %+v", r)
+	}
+}
+
+func TestSelfTestTimeout(t *testing.T) {
+	old := selfTestTimeout
+	selfTestTimeout = time.Millisecond
+	t.Cleanup(func() { selfTestTimeout = old })
+	x := &fakeExec{onEnv: func([]string, string) ([]byte, int, error) {
+		time.Sleep(20 * time.Millisecond)
+		return nil, -1, nil
+	}}
+	ok, reason := SelfTest(context.Background(), x, "pit", "/lib.dylib", filepath.Join(t.TempDir(), "st"), nil)
+	if ok || reason != "the load self-test timed out after 1ms" {
+		t.Fatalf("%v %q", ok, reason)
 	}
 }

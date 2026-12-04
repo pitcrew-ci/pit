@@ -123,7 +123,7 @@ func TestPersistentAllowedWithFlag(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []Change{{"umount", xd}, {"unmask", "apt-daily.timer"}, {"unmask", "snapd.service"}}
+	want := []Change{{Kind: "umount", Target: xd}, {Kind: "unmask", Target: "apt-daily.timer"}, {Kind: "unmask", Target: "snapd.service"}}
 	if m.Version != 1 || !reflect.DeepEqual(m.Changes, want) {
 		t.Errorf("manifest = %+v, want %v", m, want)
 	}
@@ -546,7 +546,7 @@ func TestTmpfsMakesTheMissingMountPointAsTheUser(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	if w := []Change{{"rmdir", dir}, {"umount", dir}}; !reflect.DeepEqual(m.Changes, w) {
+	if w := []Change{{Kind: "rmdir", Target: dir}, {Kind: "umount", Target: dir}}; !reflect.DeepEqual(m.Changes, w) {
 		t.Errorf("manifest = %v, want %v", m.Changes, w)
 	}
 	// Revert: umount first, then rmdir. The mount table holds the tmpfs at first.
@@ -605,7 +605,7 @@ func TestRevertRmdirSafety(t *testing.T) {
 	os.Symlink(base, link)
 	writeMountInfo(t, mountLine(mounted, "tmpfs", "pit-undercut"))
 	for _, d := range []string{notEmpty, mounted, link, filepath.Join(base, "gone"), "relative", base + "/../x"} {
-		if err := addChange(stateManifest(), Change{changeRmdir, d}); err != nil {
+		if err := addChange(stateManifest(), Change{Kind: changeRmdir, Target: d}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -684,7 +684,7 @@ func TestTmpfsRecordsEachFolderThatPitMade(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []Change{{"rmdir", filepath.Join(base, "a")}, {"rmdir", dir}, {"umount", dir}}
+	want := []Change{{Kind: "rmdir", Target: filepath.Join(base, "a")}, {Kind: "rmdir", Target: dir}, {Kind: "umount", Target: dir}}
 	if !reflect.DeepEqual(m.Changes, want) {
 		t.Errorf("manifest = %v, want %v", m.Changes, want)
 	}

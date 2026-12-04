@@ -18,7 +18,7 @@ func applyTmpfs(ctx context.Context, x Exec, osName string, t TmpfsSpec, manifes
 	t.Dir = resolveDir(t.Dir)
 	// A second run must not stack a second tmpfs on the first one.
 	if mounted, _ := isPitTmpfs(t.Dir); mounted {
-		if err := addChange(manifest, Change{changeUmount, t.Dir}); err != nil {
+		if err := addChange(manifest, Change{Kind: changeUmount, Target: t.Dir}); err != nil {
 			return Result{"tmpfs", "failed", "cannot write the revert manifest: " + err.Error()}
 		}
 		return Result{"tmpfs", "applied", t.Dir + " is already mounted"}
@@ -38,11 +38,11 @@ func applyTmpfs(ctx context.Context, x Exec, osName string, t TmpfsSpec, manifes
 	undo := func() {
 		for i := len(made) - 1; i >= 0; i-- {
 			_ = os.Remove(made[i]) // empty: nothing was mounted
-			_ = removeChange(manifest, Change{changeRmdir, made[i]})
+			_ = removeChange(manifest, Change{Kind: changeRmdir, Target: made[i]})
 		}
 	}
 	t.Dir = resolveDir(t.Dir)
-	if err := addChange(manifest, Change{changeUmount, t.Dir}); err != nil {
+	if err := addChange(manifest, Change{Kind: changeUmount, Target: t.Dir}); err != nil {
 		undo()
 		return Result{"tmpfs", "failed", "cannot write the revert manifest: " + err.Error()}
 	}
@@ -52,7 +52,7 @@ func applyTmpfs(ctx context.Context, x Exec, osName string, t TmpfsSpec, manifes
 	// Mode 1777 stays: a service that runs as another user must still write.
 	opts := fmt.Sprintf("size=%dm,uid=%d,gid=%d,mode=1777", t.SizeMB, os.Getuid(), os.Getgid())
 	if err := x.Run(ctx, "sudo", "-n", "mount", "-t", "tmpfs", "-o", opts, tmpfsSource, t.Dir); err != nil {
-		_ = removeChange(manifest, Change{changeUmount, t.Dir}) // nothing changed
+		_ = removeChange(manifest, Change{Kind: changeUmount, Target: t.Dir}) // nothing changed
 		undo()
 		return Result{"tmpfs", "failed", fmt.Sprintf("mount of %s failed: %v", t.Dir, err)}
 	}
@@ -81,12 +81,12 @@ func makeMountPoint(ctx context.Context, x Exec, dir, manifest string) (made []s
 	fail := func(r Result) ([]string, bool, *Result) {
 		for i := len(made) - 1; i >= 0; i-- {
 			_ = os.Remove(made[i])
-			_ = removeChange(manifest, Change{changeRmdir, made[i]})
+			_ = removeChange(manifest, Change{Kind: changeRmdir, Target: made[i]})
 		}
 		return nil, false, &r
 	}
 	for _, d := range missing {
-		if err := addChange(manifest, Change{changeRmdir, d}); err != nil {
+		if err := addChange(manifest, Change{Kind: changeRmdir, Target: d}); err != nil {
 			return fail(Result{"tmpfs", "failed", "cannot write the revert manifest: " + err.Error()})
 		}
 		err := os.Mkdir(d, 0o755)
@@ -94,15 +94,15 @@ func makeMountPoint(ctx context.Context, x Exec, dir, manifest string) (made []s
 		case err == nil:
 			made = append(made, d)
 		case errors.Is(err, os.ErrExist):
-			_ = removeChange(manifest, Change{changeRmdir, d}) // not made by pit
+			_ = removeChange(manifest, Change{Kind: changeRmdir, Target: d}) // not made by pit
 		case errors.Is(err, os.ErrPermission):
-			_ = removeChange(manifest, Change{changeRmdir, d})
+			_ = removeChange(manifest, Change{Kind: changeRmdir, Target: d})
 			if err := x.Run(ctx, "sudo", "-n", "mkdir", "-p", "--", dir); err != nil {
 				return fail(Result{"tmpfs", "failed", fmt.Sprintf("cannot make %s: %v", dir, err)})
 			}
 			return made, true, nil
 		default:
-			_ = removeChange(manifest, Change{changeRmdir, d})
+			_ = removeChange(manifest, Change{Kind: changeRmdir, Target: d})
 			return fail(Result{"tmpfs", "skipped", fmt.Sprintf("cannot make %s: %v", d, err)})
 		}
 	}

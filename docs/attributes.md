@@ -43,7 +43,7 @@
 | `pitcrew.stewards.level` | enum (`error`, `warning`, `note`) | development | Level of the finding. The levels are the SARIF levels. |
 | `pitcrew.stewards.rule.id` | string | development | Stable identifier of the lint rule. |
 | `pitcrew.stewards.rule.name` | string | development | Short name of the lint rule. |
-| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`, `ramdisk`, `inject_check`, `exec`) | development | Undercut action name. |
+| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`, `ramdisk`, `inject_check`, `exec`, `revert_ramdisk`, `revert_spotlight`) | development | Undercut action name. |
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
 | `pitcrew.undercut.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of an undercut action. |

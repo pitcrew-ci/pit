@@ -102,7 +102,7 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 			case "linux":
 				results = append(results, applyTmpfs(ctx, x, o.OS, t, manifest))
 			case "macos":
-				results = append(results, applyRamdisk(ctx, x, t))
+				results = append(results, applyRamdisk(ctx, x, t, manifest))
 			default:
 				results = append(results, Result{"tmpfs", "skipped", "no RAM disk support for " + o.OS})
 			}

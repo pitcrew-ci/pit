@@ -38,7 +38,8 @@ it uses the nosync mode count in place of skip. The nosync library changes
 only the environment of the job, so it stays on.
 
 pit records each host change in the revert manifest (undercut-revert.json)
-in the results folder. Run pit undercut --revert to undo the changes. It is
+in the results folder. On macOS this includes each RAM disk and each volume
+where pit stopped Spotlight indexing. Run pit undercut --revert to undo the changes. It is
 safe to run it more than once.
 On a persistent runner, the manifest is in the state folder
 ($XDG_STATE_HOME/pitcrew or ~/.local/state/pitcrew), because the runner
@@ -92,7 +93,7 @@ ends with the job, for example an ARC pod.`,
 	f.StringVar(&profile, "profile", "fast", "fast or durable")
 	f.StringVar(&nosync, "nosync", "skip", "skip, count or off")
 	f.StringArrayVar(&tmpfs, "tmpfs", nil, "mount a tmpfs (a RAM disk on macOS), DIR:SIZE (repeat for more)")
-	f.BoolVar(&hygiene, "hygiene", false, "stop background units of the image")
+	f.BoolVar(&hygiene, "hygiene", false, "stop background units of the image (macOS: Spotlight indexing)")
 	f.StringArrayVar(&bins, "check-bin", []string{"go", "docker"}, "warn when this program cannot get the library (repeat for more; macOS default: postgres, mysqld, redis-server, python3, node, go)")
 	f.BoolVar(&fork, "allow-fork", false, "keep the fast profile for pull requests from forks")
 	f.BoolVar(&strict, "strict", false, "exit 1 when an action is skipped or fails")

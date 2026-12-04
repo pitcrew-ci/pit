@@ -9,39 +9,98 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
+// mdutilAll is a text of mdutil -s -a. The form is from memory, not from a
+// macOS run.
+const mdutilAll = "/:\n\tIndexing enabled. \n/System/Volumes/Data:\n\tIndexing enabled. \n/Volumes/USB:\n\tIndexing disabled.\n/Volumes/Odd:\n\tError: unknown state.\n"
+
+func TestSpotlightStates(t *testing.T) {
+	want := map[string]bool{"/": true, "/System/Volumes/Data": true, "/Volumes/USB": false}
+	if got := spotlightStates(mdutilAll); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestHygieneMacOS(t *testing.T) {
-	enabled := map[string]string{"mdutil -s /": "/:\n\tIndexing enabled. \n"}
-	x := &fakeExec{outputs: enabled}
-	r := applyHygiene(context.Background(), x, "macos", "")
-	if r != (Result{"hygiene", "applied", "stopped Spotlight indexing"}) {
+	mf := filepath.Join(t.TempDir(), ManifestName)
+	x := &fakeExec{outputs: map[string]string{"mdutil -s -a": mdutilAll}}
+	r := applyHygiene(context.Background(), x, "macos", mf)
+	if r != (Result{"hygiene", "applied", "stopped Spotlight indexing on /, /System/Volumes/Data"}) {
 		t.Fatalf("enabled: %+v", r)
 	}
-	if want := []string{"mdutil -s /", "sudo -n mdutil -a -i off"}; strings.Join(x.calls, "|") != strings.Join(want, "|") {
+	want := []string{"mdutil -s -a", "sudo -n true", "sudo -n mdutil -i off /", "sudo -n mdutil -i off /System/Volumes/Data"}
+	if !reflect.DeepEqual(x.calls, want) {
 		t.Fatalf("enabled: calls %v", x.calls)
 	}
+	wantCh := []Change{{Kind: "spotlight", Target: "/"}, {Kind: "spotlight", Target: "/System/Volumes/Data"}}
+	if got := readChanges(t, mf); !reflect.DeepEqual(got, wantCh) {
+		t.Fatalf("manifest %+v", got)
+	}
 
-	x = &fakeExec{outputs: map[string]string{"mdutil -s /": "/:\n\tIndexing disabled.\n"}}
-	r = applyHygiene(context.Background(), x, "macos", "")
+	x = &fakeExec{outputs: map[string]string{"mdutil -s -a": "/:\n\tIndexing disabled.\n"}}
+	r = applyHygiene(context.Background(), x, "macos", filepath.Join(t.TempDir(), "m"))
 	if r != (Result{"hygiene", "applied", "Spotlight indexing is off"}) || len(x.calls) != 1 {
 		t.Fatalf("disabled: %+v, calls %v", r, x.calls)
 	}
 
-	x = &fakeExec{outputs: enabled, failSudo: true}
-	r = applyHygiene(context.Background(), x, "macos", "")
-	if r != (Result{"hygiene", "skipped", "no root access: sudo -n failed"}) {
+	mf = filepath.Join(t.TempDir(), ManifestName)
+	x = &fakeExec{outputs: map[string]string{"mdutil -s -a": mdutilAll}, failSudo: true}
+	r = applyHygiene(context.Background(), x, "macos", mf)
+	if r != (Result{"hygiene", "skipped", "no root access: sudo -n failed"}) || len(readChanges(t, mf)) != 0 {
 		t.Fatalf("no sudo: %+v", r)
 	}
 
+	mf = filepath.Join(t.TempDir(), ManifestName)
+	x = &fakeExec{outputs: map[string]string{"mdutil -s -a": mdutilAll}, failOn: "sudo -n mdutil -i off /System"}
+	r = applyHygiene(context.Background(), x, "macos", mf)
+	if r.Result != "failed" || !reflect.DeepEqual(readChanges(t, mf), wantCh[:1]) {
+		t.Fatalf("second volume fails: %+v, manifest %+v", r, readChanges(t, mf))
+	}
+
 	x = &fakeExec{}
-	r = applyHygiene(context.Background(), x, "macos", "")
+	r = applyHygiene(context.Background(), x, "macos", mf)
 	if r != (Result{"hygiene", "skipped", "cannot read the Spotlight state"}) {
 		t.Fatalf("no mdutil: %+v", r)
+	}
+}
+
+func TestRevertSpotlight(t *testing.T) {
+	off := "/:\n\tIndexing disabled.\n/System/Volumes/Data:\n\tIndexing enabled.\n"
+	cases := []struct {
+		name, target, mdutil, result string
+		calls                        []string
+	}{
+		{"off", "/", off, "applied", []string{"mdutil -s -a", "sudo -n mdutil -i on /"}},
+		{"already on", "/System/Volumes/Data", off, "skipped", []string{"mdutil -s -a"}},
+		{"not a volume", "/Volumes/Gone", off, "skipped", []string{"mdutil -s -a"}},
+		{"relative", "Volumes/x", off, "skipped", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setup(t, false)
+			writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"spotlight","target":"`+c.target+`"}]}`, 0o600)
+			x := &fakeExec{outputs: map[string]string{"mdutil -s -a": c.mdutil}}
+			res, _ := Revert(context.Background(), ci.Context{}, "test", x)
+			if len(res) != 1 || res[0].Action != "revert_spotlight" || res[0].Result != c.result {
+				t.Fatalf("results %+v", res)
+			}
+			if !reflect.DeepEqual(x.calls, c.calls) {
+				t.Fatalf("calls %v", x.calls)
+			}
+		})
+	}
+	// A failed command keeps the entry.
+	setup(t, false)
+	writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"spotlight","target":"/"}]}`, 0o600)
+	x := &fakeExec{outputs: map[string]string{"mdutil -s -a": off}, failSudo: true}
+	if _, err := Revert(context.Background(), ci.Context{}, "test", x); err == nil || len(readChanges(t, stateManifest())) != 1 {
+		t.Fatalf("err %v", err)
 	}
 }
 
@@ -309,5 +368,19 @@ func TestStrictIgnoresInjectCheck(t *testing.T) {
 	}
 	if find(res, "static_check") != nil {
 		t.Fatal("static check on macOS")
+	}
+}
+
+func TestInspectRosetta(t *testing.T) {
+	hostArch = "amd64"
+	t.Cleanup(func() { hostArch = defaultHostArch })
+	p := writeFile(t, "e", thinMacho(macho.CpuArm64, subArm64E))
+	x := &fakeExec{outputs: map[string]string{"sysctl -n sysctl.proc_translated": "1\n"}}
+	if v, _ := Inspect(context.Background(), x, p); v != VerdictArch {
+		t.Fatalf("under Rosetta: %s", v)
+	}
+	x = &fakeExec{outputs: map[string]string{"sysctl -n sysctl.proc_translated": "0\n"}}
+	if v, _ := Inspect(context.Background(), x, p); v != VerdictOK {
+		t.Fatalf("native amd64: %s", v)
 	}
 }

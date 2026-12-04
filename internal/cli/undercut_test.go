@@ -116,3 +116,10 @@ func TestUndercutExecHelp(t *testing.T) {
 		t.Errorf("help lacks --inherit:\n%s", out)
 	}
 }
+
+func TestUndercutExecFolder(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	if _, err := runRoot(t, "undercut", "exec", "--", t.TempDir()); err == nil || ExitCode(err) != 126 {
+		t.Fatalf("err = %v, want exit code 126", err)
+	}
+}

@@ -73,8 +73,12 @@ Exit codes: the exit code of the program; 127 when the program is not found;
 				}
 			}
 			if applied {
-				if _, set := os.LookupEnv("NOSYNC_INHERIT"); set && !inherit {
+				old, set := os.LookupEnv("NOSYNC_INHERIT")
+				switch {
+				case set && !inherit:
 					fmt.Fprintln(errOut, "pit undercut exec: warning: NOSYNC_INHERIT is set by hand")
+				case set && inherit && osName == "macos" && old != "1":
+					fmt.Fprintf(errOut, "pit undercut exec: note: NOSYNC_INHERIT=%s replaced by 1\n", old)
 				}
 				for _, kv := range plan.Env {
 					if k, v, _ := strings.Cut(kv, "="); k == "NOSYNC_DIR" && v != "" {
@@ -94,7 +98,11 @@ Exit codes: the exit code of the program; 127 when the program is not found;
 				fmt.Fprintf(errOut, "pit undercut exec: %s: %s\n", r.Result, r.Reason)
 			}
 			if err := execve(plan.Path, plan.Argv, plan.Env); err != nil {
-				return &ExitError{Code: 126, Err: fmt.Errorf("cannot start %s: %w", plan.Argv[0], err)}
+				err = fmt.Errorf("cannot start %s: %w", plan.Argv[0], err)
+				// Best effort: the results file must not say only "applied".
+				failed := []undercut.Result{{Action: "exec", Result: "failed", Reason: ci.Scrub(err.Error(), os.Getenv)}}
+				_ = undercut.Record(c, undercut.Options{Version: version}, failed)
+				return &ExitError{Code: 126, Err: err}
 			}
 			return nil
 		},

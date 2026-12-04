@@ -56,10 +56,16 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
   On macOS, pit makes a RAM disk with `hdiutil`, makes an HFS+ file system on it
   and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
-  larger than 50 % of the memory. The result shows the device, for example
-  `/dev/disk4`. Use `hdiutil detach DEVICE` to remove the RAM disk.
+  larger than 50 % of the memory. When DIR is already a RAM disk of pit, pit
+  makes no second one. When DIR is another mount point, pit refuses it. The
+  result shows the device, for example `/dev/disk4`. `pit undercut --revert`
+  removes the RAM disk. To remove it by hand, run `sudo umount DIR`, then
+  `hdiutil detach DEVICE`.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
-  On macOS, it stops Spotlight indexing (`sudo -n mdutil -a -i off`).
+  On macOS, it stops Spotlight indexing (`sudo -n mdutil -i off VOLUME`) on each
+  volume where `mdutil -s -a` shows that indexing is on. This setting stays
+  after a reboot. `pit undercut --revert` starts indexing again on these
+  volumes only.
 - `--check-bin NAME` (repeat for more). Warns when the program is a static
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
   On macOS, the inject check warns when pit does not insert the library into
@@ -113,9 +119,11 @@ On a persistent runner and without `--allow-persistent`:
 
 pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it.
 
-Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. It does not combine with other options. Revert undoes only what pit can have made:
+Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. On macOS, revert unmounts and detaches the RAM disks, and starts Spotlight indexing again on the volumes where pit stopped it. It does not combine with other options. Revert undoes only what pit can have made:
 
 - A unit must be in the list of `--hygiene`.
+- A macOS RAM disk must be a device of a `ram://` image in `hdiutil info`. It must be mounted on the recorded directory, or not mounted.
+- A macOS Spotlight volume must be in the output of `mdutil -s -a` with indexing off.
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
 - A directory to remove must be a folder of the calling user that pit recorded as made by pit. It must have no mount and no file. The sudo probe `sudo -n true` must work, so a sudoers rule for `mount` only is not enough.

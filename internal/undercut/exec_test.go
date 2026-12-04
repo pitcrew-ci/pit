@@ -4,10 +4,13 @@ package undercut
 
 import (
 	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -231,5 +234,31 @@ func TestPrepareExecDoesNotChangeInput(t *testing.T) {
 	prepare(t, "macos", in, true, VerdictSystem)
 	if !reflect.DeepEqual(in, keep) {
 		t.Fatalf("input changed: %v", in)
+	}
+}
+
+func TestPrepareExecLookPathErrors(t *testing.T) {
+	cases := map[error]error{
+		exec.ErrDot:      ErrNotFound,
+		fs.ErrPermission: ErrNotExecutable,
+		syscall.EISDIR:   ErrNotExecutable,
+	}
+	for in, want := range cases {
+		lp := func(string) (string, error) { return "", &exec.Error{Name: "x", Err: in} }
+		if _, err := PrepareExec("linux", []string{"x"}, nil, "/r", false, lp, verdict(VerdictOK, "")); !errors.Is(err, want) {
+			t.Errorf("%v: err %v", in, err)
+		}
+	}
+}
+
+func TestPrepareExecSpaceInPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a b")
+	os.MkdirAll(dir, 0o755)
+	lib := filepath.Join(dir, "lib.dylib")
+	os.WriteFile(lib, []byte("x"), 0o644)
+	// The value holds the library already: no second entry on macOS.
+	plan := prepare(t, "macos", []string{"PIT_NOSYNC_LIB=" + lib, "DYLD_INSERT_LIBRARIES=/o.dylib:" + lib}, false, VerdictOK)
+	if !has(plan.Env, "DYLD_INSERT_LIBRARIES=/o.dylib:"+lib) {
+		t.Errorf("env %v", plan.Env)
 	}
 }
