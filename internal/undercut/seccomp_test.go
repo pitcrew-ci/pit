@@ -27,6 +27,9 @@ func seccompRun(t *testing.T, c ci.Context, o Options, x *fakeExec) ([]Result, s
 	if o.Profile == "" {
 		o.Profile = "fast"
 	}
+	if o.OS == "" {
+		o.OS = "linux" // the Linux rules also on a macOS host
+	}
 	if o.Seccomp == "" {
 		o.Seccomp = "file"
 	}
@@ -114,17 +117,35 @@ func TestSeccompExportLines(t *testing.T) {
 
 func TestSeccompDurableNoRecord(t *testing.T) {
 	setup(t, false)
+	unset := []string{"unset PIT_SECCOMP\n", "unset PIT_SECCOMP_PROFILE\n"}
+	check := func(name string, res []Result, out string) {
+		t.Helper()
+		if find(res, "seccomp") != nil || find(res, "seccomp_profile") != nil {
+			t.Fatalf("%s: seccomp result: %+v", name, res)
+		}
+		for _, want := range unset {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s: out lacks %q:\n%s", name, want, out)
+			}
+		}
+	}
 	res, out, err := seccompRun(t, hosted(), Options{Profile: "durable"}, dockerExec("28.0.4\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if find(res, "seccomp") != nil || strings.Contains(out, "PIT_SECCOMP") {
-		t.Fatalf("durable: %+v %q", res, out)
-	}
+	check("durable", res, out)
 	c := ci.Context{EventName: "pull_request", EventPath: writeEvent(t, "evil/r", "org/r"), Repository: "org/r"}
 	res, out, _ = seccompRun(t, c, Options{}, dockerExec("28.0.4\n"))
-	if find(res, "seccomp") != nil || strings.Contains(out, "PIT_SECCOMP") {
-		t.Fatalf("fork: %+v %q", res, out)
+	check("fork", res, out)
+	// In GitHub Actions the env file gets empty values.
+	envf := filepath.Join(t.TempDir(), "env")
+	ca := ci.Context{InActions: true, RunnerEnvironment: "github-hosted", EnvFile: envf}
+	if _, _, err := seccompRun(t, ca, Options{Profile: "durable"}, dockerExec("28.0.4\n")); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(envf)
+	if string(data) != "PIT_SECCOMP=\nPIT_SECCOMP_PROFILE=\n" {
+		t.Fatalf("env file:\n%s", data)
 	}
 }
 

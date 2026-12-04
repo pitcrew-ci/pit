@@ -149,6 +149,11 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 				results = append(results, injectCheck(ctx, x, bins)...)
 			}
 		}
+	} else if o.Seccomp == "file" {
+		// No permit for this call: clear a stale permit of an earlier call.
+		if _, err := exportVars(c, out, [][2]string{{"PIT_SECCOMP", ""}, {"PIT_SECCOMP_PROFILE", ""}}); err != nil {
+			return results, err
+		}
 	}
 
 	for i := range results {
