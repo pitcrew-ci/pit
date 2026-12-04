@@ -145,3 +145,20 @@ func TestParentHasNoFilter(t *testing.T) {
 		t.Fatalf("fsync(-1) in the test process: errno %v, want EBADF", e)
 	}
 }
+
+func TestSeccompResult(t *testing.T) {
+	if err := seccompResult(0, 0); err != nil {
+		t.Errorf("result 0: got %v, want nil", err)
+	}
+	if err := seccompResult(0, unix.EACCES); err != unix.EACCES {
+		t.Errorf("EACCES: got %v, want EACCES", err)
+	}
+	err := refused(seccompResult(1234, 0))
+	if !errors.Is(err, ErrRefused) {
+		t.Errorf("thread result: %v does not match ErrRefused", err)
+	}
+	want := "the kernel refused the filter: thread 1234 did not synchronize"
+	if err.Error() != want {
+		t.Errorf("thread result: got %q, want %q", err, want)
+	}
+}
