@@ -32,6 +32,9 @@ const (
 	// changeSpotlight: Target is a macOS volume where pit stopped Spotlight
 	// indexing.
 	changeSpotlight = "spotlight"
+	// changeEnv: Target is an environment variable that pit gave to the later
+	// steps of the job, and Value is its value. --revert cannot undo it.
+	changeEnv = "env"
 )
 
 // Change is one host change that pit made and that --revert can undo.
@@ -41,6 +44,7 @@ type Change struct {
 	Device  string `json:"device,omitempty"`
 	Sectors int64  `json:"sectors,omitempty"`
 	Created uint32 `json:"hfs_created,omitempty"`
+	Value   string `json:"value,omitempty"`
 }
 
 type manifest struct {
@@ -284,6 +288,8 @@ func revertOne(ctx context.Context, x Exec, ch Change) Result {
 		return revertRamdisk(ctx, x, ch)
 	case changeSpotlight:
 		return revertSpotlight(ctx, x, ch.Target)
+	case changeEnv:
+		return Result{"revert_env", "skipped", "entry dropped: " + quoteTarget(ch.Target) + " stays in the job environment; pit cannot undo it"}
 	}
 	return Result{"revert", "skipped", "entry dropped: unknown kind " + quoteTarget(ch.Kind)}
 }

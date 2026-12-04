@@ -13,7 +13,7 @@ import (
 
 func newUndercutCmd(version string) *cobra.Command {
 	var (
-		profile, nosync             string
+		profile, nosync, npmEnv     string
 		seccompMode, seccompDefault string
 		tmpfs, bins                 []string
 		hygiene, fork               bool
@@ -43,6 +43,13 @@ Actions, or when RUNNER_ENVIRONMENT is not github-hosted. On a persistent
 runner, pit refuses the host changes unless you give --allow-persistent, and
 it uses the nosync mode count in place of skip. The nosync library changes
 only the environment of the job, so it stays on.
+
+--npm-env quiet sets NPM_CONFIG_AUDIT, NPM_CONFIG_FUND,
+NPM_CONFIG_UPDATE_NOTIFIER and NPM_CONFIG_PROGRESS to false for the later
+steps. A variable that the job sets already keeps its value. An environment
+variable is stronger than the .npmrc file of the project, so a project with
+audit=true in .npmrc loses that setting. The default is off, and then pit
+writes nothing.
 
 pit records each host change in the revert manifest (undercut-revert.json)
 in the results folder. On macOS this includes each RAM disk and each volume
@@ -81,8 +88,11 @@ ends with the job, for example an ARC pod.`,
 			if nosync != "skip" && nosync != "count" && nosync != "off" {
 				return usageErr(fmt.Errorf("--nosync must be skip, count or off"))
 			}
+			if npmEnv != "quiet" && npmEnv != "off" {
+				return usageErr(fmt.Errorf("--npm-env must be quiet or off"))
+			}
 			o := undercut.Options{
-				Profile: profile, Nosync: nosync, Hygiene: hygiene,
+				Profile: profile, Nosync: nosync, NpmEnv: npmEnv, Hygiene: hygiene,
 				Seccomp: seccompMode, SeccompDefault: seccompDefault,
 				CheckBins: bins, AllowFork: fork, Strict: strict, Version: version,
 				AllowPersistent: persistent || os.Getenv("PIT_RUNNER_EPHEMERAL") == "1",
@@ -109,6 +119,7 @@ ends with the job, for example an ARC pod.`,
 	f := cmd.Flags()
 	f.StringVar(&profile, "profile", "fast", "fast or durable")
 	f.StringVar(&nosync, "nosync", "skip", "skip, count or off")
+	f.StringVar(&npmEnv, "npm-env", "off", "off or quiet: set NPM_CONFIG_AUDIT, NPM_CONFIG_FUND, NPM_CONFIG_UPDATE_NOTIFIER and NPM_CONFIG_PROGRESS to false for later steps")
 	f.StringVar(&seccompMode, "seccomp", "off", "off or file: write the no-sync seccomp profile for containers and permit pit undercut exec --seccomp")
 	f.StringVar(&seccompDefault, "seccomp-default", "", "a Docker default seccomp profile to use in place of the embedded one")
 	f.StringArrayVar(&tmpfs, "tmpfs", nil, "mount a tmpfs (a RAM disk on macOS), DIR:SIZE (repeat for more)")

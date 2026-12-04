@@ -286,3 +286,11 @@ func TestUndercutRevertRejectsSeccomp(t *testing.T) {
 		t.Fatalf("err = %v, want exit code 2", err)
 	}
 }
+
+func TestUndercutNpmEnvBadValue(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	_, err := runRoot(t, "undercut", "--npm-env", "loud")
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--npm-env must be quiet or off") {
+		t.Fatalf("err = %v, want exit code 2 and the message", err)
+	}
+}

@@ -120,6 +120,9 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   "Seccomp no-sync filter" below. It needs `--nosync skip`.
 - `--seccomp-default FILE` uses a Docker default seccomp profile that you give,
   in place of the profile that pit embeds. It needs `--seccomp file`.
+- `--npm-env off|quiet`. `off` is the default, and then pit writes nothing.
+  `quiet` sets four npm variables to `false` for the later steps. See "npm
+  quiet variables" below.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
   On macOS, pit makes a RAM disk with `hdiutil`, makes an HFS+ file system on it
   and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
@@ -154,6 +157,33 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 - `--revert` undoes the host changes that pit recorded. It is safe to run it more than once. It does not combine with `--tmpfs`, `--hygiene` or `--allow-persistent`.
 
 Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a usage error.
+
+#### npm quiet variables
+
+`pit undercut --npm-env quiet` sets `NPM_CONFIG_AUDIT`, `NPM_CONFIG_FUND`,
+`NPM_CONFIG_UPDATE_NOTIFIER` and `NPM_CONFIG_PROGRESS` to `false` for the
+later steps. Then `npm ci` and `npm install` send no audit request. They
+print no audit summary, no funding line and no progress bar. The installed
+packages are the same.
+
+- The default is `off`. With `off`, pit writes nothing.
+- pit does not change a variable that the job already has. It ignores the
+  letter case of the name, and an empty value counts as not set. The result
+  for that variable is `skipped`. `--strict` does not fail on this result.
+- An environment variable is stronger than the `.npmrc` file of the project.
+  A project with `audit=true` in `.npmrc` loses that setting. Use
+  `--npm-env off` for such a project. A direct `npm audit` command works as
+  before.
+- The bench measured it in run 47377255656 on `ubuntu-24.04`. The cold
+  `npm ci` of helmet took 78 % less time, and the cold `npm ci` of nest took
+  28 % less time. The warm `npm ci` took 13.6 % less time (helmet) and 6.6 %
+  less time (nest). The gain depends on the project. pnpm and yarn are not
+  measured.
+- It changes only the environment. It works on a persistent runner, in the
+  two profiles, on macOS and on Windows. Outside GitHub Actions on Windows,
+  the printed lines are POSIX shell lines, as for the other variables.
+- `pit undercut --revert` cannot undo these variables. They end with the
+  job.
 
 #### Seccomp no-sync filter
 
