@@ -252,3 +252,52 @@ func TestSanitizeIsIdempotent(t *testing.T) {
 		t.Fatalf("not idempotent:\n%s\n%s", a, b)
 	}
 }
+
+func TestDoctorMacOS(t *testing.T) {
+	cases := []struct {
+		name, patch string
+		check       string
+		sev         string
+	}{
+		{"spotlight", `{"macos":{"spotlight_root":"enabled"}}`, "spotlight_on", "INFO"},
+		{"pressure", `{"macos":{"memory_pressure_level":2}}`, "memory_pressure", "WARN"},
+		{"pressure critical", `{"macos":{"memory_pressure_level":4}}`, "memory_pressure", "WARN"},
+		{"rosetta", `{"macos":{"rosetta_translated":1}}`, "rosetta", "WARN"},
+		{"sip", `{"macos":{"sip_status":"disabled"}}`, "sip_off", "INFO"},
+		{"docker missing", `{"meta":{"os_kind":"macos"},"containers":{}}`, "no_docker", "INFO"},
+		{"docker empty", `{"meta":{"os_kind":"macos"},"containers":{"docker_server":""}}`, "no_docker", "INFO"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := ParseProbe([]byte(c.patch))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fs := Doctor(normalize(p))
+			if len(fs) != 1 || fs[0].Check != c.check || fs[0].Severity != c.sev {
+				t.Fatalf("%+v", fs)
+			}
+		})
+	}
+	// Good values give no finding.
+	good := `{"meta":{"os_kind":"macos"},"containers":{"docker_server":"27.0"},"macos":{"spotlight_root":"disabled","memory_pressure_level":1,"rosetta_translated":0,"sip_status":"enabled"}}`
+	p, _ := ParseProbe([]byte(good))
+	if fs := Doctor(normalize(p)); len(fs) != 0 {
+		t.Fatalf("good macOS probe: %+v", fs)
+	}
+	// A Linux probe gives none of the five checks.
+	for _, name := range []string{"probe-clean.json", "probe-noisy.json"} {
+		lp, _ := ParseProbe(fixture(t, name))
+		for _, f := range Doctor(normalize(lp)) {
+			switch f.Check {
+			case "spotlight_on", "memory_pressure", "rosetta", "sip_off", "no_docker":
+				t.Errorf("%s: %+v", name, f)
+			}
+		}
+	}
+	// The hint text names no cause.
+	p, _ = ParseProbe([]byte(`{"macos":{"sip_status":"disabled"}}`))
+	if fs := Doctor(normalize(p)); !strings.Contains(fs[0].Hint, "pit undercut exec") {
+		t.Fatalf("%+v", fs)
+	}
+}

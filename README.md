@@ -141,6 +141,8 @@ pit telemetry --net --budget 120
 
 Options: `--disk-test`, `--net`, `--budget N`, `--strict`. When the download or the probe fails, pit writes an ERROR log record and exits 0. With `--strict` it exits 1. The checks are
 `thp_always`, `apt_timers`, `docker_json_log`, `dns_ndots` and `cpu_quota`.
+On macOS there are also `spotlight_on`, `memory_pressure`, `rosetta`, `sip_off`
+and `no_docker`.
 
 ### pit garage
 
