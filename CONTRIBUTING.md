@@ -1,5 +1,15 @@
 # Contributing
 
+## macOS checks in CI
+
+A pull request runs one macOS job: `macos-e2e` on `macos-15`. It runs pit on a
+real runner. The Linux jobs run the unit tests and the lint. A push to `main`,
+a manual run (`workflow_dispatch`) and the workflow `release-smoke` run all
+macOS jobs: `test` (`macos-15`, `macos-15-intel`), `macos-e2e` (`macos-15`,
+`macos-26`, `macos-15-intel`) and `macos-garage` (5 presets). The Go unit tests
+on macOS run after the merge. To run them on a pull request, start the
+workflow by hand on the branch.
+
 ## Release chain
 
 A change in a tool reaches the users in a fixed order. Do each step after the
