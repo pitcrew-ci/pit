@@ -12,7 +12,9 @@
 # The phases prepull-start and prepull-wait run in two calls, for two steps
 # of a job. They need the environment variable PIT_E2E_WORK: a folder that
 # both calls use. The check in prepull-wait proves that the pull process
-# stays alive after the step that started it ends. The phase all runs the
+# stays alive after the step that started it ends: prepull-start records that
+# the worker is alive at its end, and prepull-wait needs that record. The
+# phase all (PIT_E2E_WORK is ignored there) runs the
 # phases one after the other in one call.
 #
 # Linux only (GNU stat). The host needs git and, for the prepull checks,
@@ -23,7 +25,9 @@ PIT="${1:?usage: v040-e2e.sh PIT REPO [PHASE]}"
 REPO="${2:?usage: v040-e2e.sh PIT REPO [PHASE]}"
 phase="${3:-all}"
 BASE=946684800
-good=hello-world:latest
+# A multi-arch image of some 100 MB: the pull is still running when the step
+# that starts it ends.
+good=postgres:17.2-alpine
 bad=registry.invalid/pit/none:1
 
 case "$phase" in
@@ -82,7 +86,10 @@ stable_mtime() {
 	ok "git status is clean"
 
 	# 5
-	"$PIT" undercut stable-mtime "$src" 2> /dev/null || fail "second run failed"
+	"$PIT" undercut stable-mtime "$src" 2> "$work/err.txt" || {
+		cat "$work/err.txt" >&2
+		fail "second run failed"
+	}
 	[ "$(stat -c %Y "$src/go.mod")" = "$t1" ] || fail "second run changed the go.mod time"
 	ok "a second run gives the same time"
 
@@ -123,26 +130,37 @@ stable_mtime() {
 
 prepull_start() {
 	command -v docker > /dev/null || fail "docker is not available"
-	local start took
+	local start took pidfile pid
 	# 10
 	docker rmi -f "$good" > /dev/null 2>&1 || true
+	if docker image inspect "$good" > /dev/null 2>&1; then
+		fail "$good is still in the local cache"
+	fi
 	ok "the test image is not in the local cache"
 
-	# 11
+	# 11: no redirect, as in a step of a user. The worker must not keep the
+	# stdout and stderr of this step.
 	start=$(date +%s)
-	"$PIT" garage prepull "$good" "$bad" 2> "$work/err.txt" || fail "prepull exit code $?"
+	"$PIT" garage prepull "$good" "$bad" || fail "prepull exit code $?"
 	took=$(($(date +%s) - start))
-	grep -q "prepull applied: started the pull of 2 images" "$work/err.txt" || {
-		cat "$work/err.txt" >&2
-		fail "no started line"
-	}
 	[ "$took" -lt 5 ] || fail "prepull took $took s, want less than 5 s"
-	ok "prepull starts the pulls in $took s"
+	ok "prepull returns after $took s"
+
+	# 11b: the worker is alive now, so the pull is still running when this
+	# step ends. The later step proves that the worker outlives the step.
+	pidfile=$(find "$PIT_DIR/prepull" -name '*.pid' | head -n 1)
+	[ -n "$pidfile" ] || fail "no pid file of the worker in $PIT_DIR/prepull"
+	pid=$(tr -d '[:space:]' < "$pidfile")
+	kill -0 "$pid" 2> /dev/null || fail "the worker (pid $pid) is not alive at the end of the start phase"
+	[ ! -e "${pidfile%.pid}.done" ] || fail "the worker finished before the end of the start phase"
+	echo "$pid" > "$work/worker-alive-at-start"
+	ok "the worker (pid $pid) is alive at the end of the start phase"
 }
 
 prepull_wait() {
 	command -v docker > /dev/null || fail "docker is not available"
 	# 12
+	[ -s "$work/worker-alive-at-start" ] || fail "prepull-start did not record a live worker"
 	"$PIT" garage prepull --wait 2>&1 | tee "$work/wait.log" || fail "prepull --wait exit code $?"
 	grep -q "pit garage: $good applied: " "$work/wait.log" || fail "no applied line for $good"
 	grep -q "pit garage: $bad failed: " "$work/wait.log" || fail "no failed line for $bad"
