@@ -232,8 +232,9 @@ jobs:
             'apk add --no-cache python3 >/dev/null && sh /w/scripts/alpine-check.sh /w/bin/pit'
 
   garage-e2e:
-    # Start each preset from the docker-args format (with --health) and from
-    # the compose format, and wait until Docker reports healthy.
+    # Start each preset from each format that starts a container
+    # (docker-args with --health, compose, services, and conf with env), and
+    # wait until Docker reports healthy. See scripts/preset-e2e.sh.
     needs: build-linux
     timeout-minutes: 20
     strategy:
@@ -252,7 +253,7 @@ jobs:
           path: bin
       - name: Set the kernel limit for the search engines
         run: sudo sysctl -w vm.max_map_count=262144
-      - name: Start the preset and wait for healthy
+      - name: Start the preset from each format and wait for healthy
         env:
           PRESET: ${{ matrix.preset }}
         run: |
