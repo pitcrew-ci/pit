@@ -53,6 +53,34 @@ type Preset struct {
 // and the retries are the same for each preset.
 type Health struct {
 	Cmd string `yaml:"cmd"` // runs in a shell in the container
+	// StartPeriod and StartInterval are empty for a preset with no
+	// measured gain. In the start period Docker runs the command each
+	// start interval, and a failure does not count as a retry.
+	StartPeriod   string `yaml:"start_period"`
+	StartInterval string `yaml:"start_interval"`
+}
+
+// StartIntervalNote is the comment line of an output with a start interval.
+const StartIntervalNote = "--health-start-interval needs Docker 25 or later (API 1.44). On an older Docker use --no-start-interval."
+
+// startValues returns the start period and the start interval, or two
+// empty strings when the output gets none.
+func startValues(p Preset, noStartInterval bool) (string, string) {
+	if noStartInterval || p.Health.StartPeriod == "" || p.Health.StartInterval == "" {
+		return "", ""
+	}
+	return p.Health.StartPeriod, p.Health.StartInterval
+}
+
+// healthOptions returns the docker run health options of a preset.
+func healthOptions(p Preset, user string, noStartInterval bool) []string {
+	opts := []string{"--health-cmd", HealthCmd(p, user),
+		"--health-interval", HealthInterval, "--health-timeout", HealthTimeout,
+		"--health-retries", strconv.Itoa(HealthRetries)}
+	if period, interval := startValues(p, noStartInterval); period != "" {
+		opts = append(opts, "--health-start-period", period, "--health-start-interval", interval)
+	}
+	return opts
 }
 
 // The health values of every preset.
@@ -69,6 +97,9 @@ type FormatOptions struct {
 	Health bool
 	// DBUser is the PostgreSQL user; empty means postgres.
 	DBUser string
+	// NoStartInterval leaves out the start period and the start interval
+	// (for Docker before 25).
+	NoStartInterval bool
 }
 
 // HealthCmd returns the health command of a preset. For postgres, a
@@ -225,9 +256,9 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 			parts = append(parts, "-e", quote(k+"="+env[k]))
 		}
 		if o.Health && p.Health.Cmd != "" {
-			parts = append(parts, "--health-cmd", quote(HealthCmd(p, user)),
-				"--health-interval", HealthInterval, "--health-timeout", HealthTimeout,
-				"--health-retries", strconv.Itoa(HealthRetries))
+			for _, w := range healthOptions(p, user, o.NoStartInterval) {
+				parts = append(parts, quote(w))
+			}
 		}
 		parts = append(parts, quote(p.Image))
 		for _, a := range p.Args {
@@ -251,13 +282,19 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 		if d := TmpfsDirs(p); len(d) > 0 {
 			svc["tmpfs"] = d
 		}
+		period, interval := startValues(p, o.NoStartInterval)
 		if p.Health.Cmd != "" {
-			svc["healthcheck"] = map[string]any{
+			hc := map[string]any{
 				"test":     []string{"CMD-SHELL", HealthCmd(p, user)},
 				"interval": HealthInterval,
 				"timeout":  HealthTimeout,
 				"retries":  HealthRetries,
 			}
+			if period != "" {
+				hc["start_period"] = period
+				hc["start_interval"] = interval
+			}
+			svc["healthcheck"] = hc
 		}
 		data, err := yaml.Marshal(map[string]any{"services": map[string]any{p.Name: svc}})
 		if err != nil {
@@ -267,10 +304,13 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 		for _, n := range p.Notes {
 			sb.WriteString("# " + n + "\n")
 		}
+		if period != "" {
+			sb.WriteString("# " + StartIntervalNote + "\n")
+		}
 		sb.Write(data)
 		return sb.String(), nil
 	case "services":
-		return Services(p, ServicesOptions{DBUser: o.DBUser})
+		return Services(p, ServicesOptions{DBUser: o.DBUser, NoStartInterval: o.NoStartInterval})
 	}
 	return "", fmt.Errorf("unknown format %q (use docker-args, compose, env, services, args, conf or brew)", format)
 }

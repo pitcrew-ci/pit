@@ -26,7 +26,7 @@ func newGarageCmd(version string) *cobra.Command {
 		},
 	})
 	var tag, format, tmpfsSize string
-	var noTmpfs, noPorts, noCommand, health bool
+	var noTmpfs, noPorts, noCommand, health, noStartInterval bool
 	var hostPort int
 	var dbUser string
 	p := &cobra.Command{
@@ -43,14 +43,17 @@ func newGarageCmd(version string) *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: --%s has no effect in the %s format\n", f, format)
 				}
 			}
+			if format == "docker-args" && !health && cmd.Flags().Changed("no-start-interval") {
+				fmt.Fprintln(cmd.ErrOrStderr(), "pit garage: --no-start-interval has no effect without --health")
+			}
 			if cmd.Flags().Changed("db-user") && pr.Name != "postgres" && containerFormat(format) {
 				fmt.Fprintln(cmd.ErrOrStderr(), "pit garage: --db-user has no effect for "+pr.Name)
 			}
 			var out string
 			if format == "services" {
-				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs, HostPort: hostPort, NoPorts: noPorts, DBUser: dbUser, NoCommand: noCommand})
+				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs, HostPort: hostPort, NoPorts: noPorts, DBUser: dbUser, NoCommand: noCommand, NoStartInterval: noStartInterval})
 			} else {
-				out, err = garage.FormatWith(pr, format, garage.FormatOptions{Health: health, DBUser: dbUser})
+				out, err = garage.FormatWith(pr, format, garage.FormatOptions{Health: health, DBUser: dbUser, NoStartInterval: noStartInterval})
 			}
 			if err != nil {
 				return usageErr(err)
@@ -69,6 +72,7 @@ func newGarageCmd(version string) *cobra.Command {
 	p.Flags().IntVar(&hostPort, "host-port", 0, "services format: host port (default: the port of the container)")
 	p.Flags().BoolVar(&noPorts, "no-ports", false, "services format: leave out ports (for a job that runs in a container)")
 	p.Flags().StringVar(&dbUser, "db-user", "postgres", "postgres: the user for the health check and POSTGRES_USER (services, compose, docker-args, env)")
+	p.Flags().BoolVar(&noStartInterval, "no-start-interval", false, "leave out the health start period and start interval (Docker before 25, API 1.44)")
 	p.Flags().BoolVar(&health, "health", false, "docker-args format: add the health options (the output then needs eval)")
 	p.Flags().BoolVar(&noCommand, "no-command", false, "services format: leave out the command key (GitHub Enterprise Server); use pit garage apply")
 	g.AddCommand(p)
@@ -98,6 +102,9 @@ func ignoredPresetFlags(format string) []string {
 	}
 	if format != "docker-args" {
 		out = append(out, "health")
+	}
+	if format != "docker-args" && format != "compose" && format != "services" {
+		out = append(out, "no-start-interval")
 	}
 	return out
 }

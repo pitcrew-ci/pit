@@ -374,3 +374,22 @@ func TestGaragePresetHealthFlags(t *testing.T) {
 		t.Fatal(errs)
 	}
 }
+
+func TestGaragePresetNoStartInterval(t *testing.T) {
+	out, errs := garagePreset(t, "postgres", "--format", "services", "--no-start-interval")
+	if strings.Contains(out, "start-interval") || errs != "" && strings.Contains(errs, "no effect") {
+		t.Fatalf("out %q err %q", out, errs)
+	}
+	out, _ = garagePreset(t, "postgres", "--format", "compose")
+	if !strings.Contains(out, "start_interval: 200ms") {
+		t.Fatal(out)
+	}
+	_, errs = garagePreset(t, "postgres", "--no-start-interval")
+	if !strings.Contains(errs, "--no-start-interval has no effect without --health") {
+		t.Fatal(errs)
+	}
+	_, errs = garagePreset(t, "postgres", "--format", "conf", "--no-start-interval")
+	if !strings.Contains(errs, "--no-start-interval has no effect in the conf format") {
+		t.Fatal(errs)
+	}
+}

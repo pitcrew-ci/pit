@@ -199,7 +199,7 @@ func TestPostgresFormatsGolden(t *testing.T) {
 	// The full text of three formats.
 	want := map[string]string{
 		"docker-args": "--tmpfs /var/lib/postgresql -e POSTGRES_INITDB_ARGS=--no-sync -e POSTGRES_PASSWORD=postgres postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=512MB -c checkpoint_timeout=30min\n",
-		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n            POSTGRES_PASSWORD: postgres\n        healthcheck:\n            interval: 2s\n            retries: 30\n            test:\n                - CMD-SHELL\n                - pg_isready -U postgres -h 127.0.0.1\n            timeout: 5s\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
+		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\n# --health-start-interval needs Docker 25 or later (API 1.44). On an older Docker use --no-start-interval.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n            POSTGRES_PASSWORD: postgres\n        healthcheck:\n            interval: 2s\n            retries: 30\n            start_interval: 200ms\n            start_period: 60s\n            test:\n                - CMD-SHELL\n                - pg_isready -U postgres -h 127.0.0.1\n            timeout: 5s\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
 		"env":         "POSTGRES_INITDB_ARGS=--no-sync\nPOSTGRES_PASSWORD=postgres\n",
 	}
 	p, _ := Get("postgres", "")
@@ -389,6 +389,59 @@ func TestPostgresHealthUsesTCP(t *testing.T) {
 		out, _ := FormatWith(p, "docker-args", FormatOptions{Health: true, DBUser: user})
 		if !strings.Contains(out, "--health-cmd '"+want+"'") {
 			t.Errorf("docker-args: %s", out)
+		}
+	}
+}
+
+// Start values from bench check X2 K2 (spec 3.2). elasticsearch and
+// opensearch get none: no gain and twice the probes.
+var wantStart = map[string][2]string{
+	"postgres": {"60s", "200ms"}, "redis": {"60s", "200ms"}, "valkey": {"60s", "200ms"},
+	"mongodb": {"60s", "500ms"}, "mysql": {"120s", "500ms"}, "mariadb": {"120s", "500ms"},
+	"elasticsearch": {"", ""}, "opensearch": {"", ""},
+}
+
+func TestHealthStartInterval(t *testing.T) {
+	if len(wantStart) != len(Names()) {
+		t.Fatalf("the table does not cover %v", Names())
+	}
+	for n, v := range wantStart {
+		p, _ := Get(n, "")
+		period, interval := v[0], v[1]
+		svc, d := services(t, n, "", ServicesOptions{})
+		opts := d.Services[n].Options
+		comp, c := compose(t, n, FormatOptions{})
+		h := c.Services[n].Healthcheck
+		args, _ := FormatWith(p, "docker-args", FormatOptions{Health: true})
+		for _, out := range []string{opts, args} {
+			if !strings.Contains(out, "--health-interval 2s --health-timeout 5s --health-retries 30") {
+				t.Errorf("%s: %s", n, out)
+			}
+		}
+		if period == "" {
+			if strings.Contains(svc+comp+args, "start") {
+				t.Errorf("%s: start values:\n%s\n%s\n%s", n, svc, comp, args)
+			}
+			continue
+		}
+		want := "--health-start-period " + period + " --health-start-interval " + interval
+		if !strings.Contains(opts, want) || !strings.Contains(args, want) {
+			t.Errorf("%s: no %q:\n%s\n%s", n, want, opts, args)
+		}
+		if h["start_period"] != period || h["start_interval"] != interval {
+			t.Errorf("%s: compose %v", n, h)
+		}
+		for _, out := range []string{svc, comp} {
+			if !strings.Contains(out, "# "+StartIntervalNote+"\n") {
+				t.Errorf("%s: no note:\n%s", n, out)
+			}
+		}
+		// --no-start-interval drops the start keys and the note.
+		svc, _ = services(t, n, "", ServicesOptions{NoStartInterval: true})
+		comp, _ = compose(t, n, FormatOptions{NoStartInterval: true})
+		args, _ = FormatWith(p, "docker-args", FormatOptions{Health: true, NoStartInterval: true})
+		if strings.Contains(svc+comp+args, "start") || !strings.Contains(svc+comp+args, "--health-cmd") {
+			t.Errorf("%s: --no-start-interval:\n%s\n%s\n%s", n, svc, comp, args)
 		}
 	}
 }

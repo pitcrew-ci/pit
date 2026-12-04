@@ -30,6 +30,9 @@ type ServicesOptions struct {
 	// NoCommand leaves out the command key. GitHub Enterprise Server has
 	// no command key (to check). Then the server flags need pit garage apply.
 	NoCommand bool
+	// NoStartInterval leaves out the start period and the start interval
+	// (for Docker before 25).
+	NoStartInterval bool
 }
 
 var dbUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
@@ -126,10 +129,12 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	if o.HostPort < 0 || o.HostPort > 65535 {
 		return "", fmt.Errorf("invalid host port %d", o.HostPort)
 	}
-	health := HealthCmd(p, user)
 	var sb strings.Builder
 	for _, n := range p.Notes {
 		sb.WriteString("# " + n + "\n")
+	}
+	if period, _ := startValues(p, o.NoStartInterval); period != "" {
+		sb.WriteString("# " + StartIntervalNote + "\n")
 	}
 	if len(p.Args) > 0 && !o.NoCommand {
 		sb.WriteString("# The command key needs GitHub.com. On GitHub Enterprise Server use --no-command.\n")
@@ -190,10 +195,11 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 			opts = append(opts, "--tmpfs "+d+":rw,size="+size)
 		}
 	}
-	opts = append(opts,
-		"--health-cmd "+optArg(health),
-		"--health-interval 2s", "--health-timeout 5s", "--health-retries 30",
-		"--label "+LabelKey+"="+p.Name)
+	ho := healthOptions(p, user, o.NoStartInterval)
+	for i := 0; i+1 < len(ho); i += 2 {
+		opts = append(opts, ho[i]+" "+optArg(ho[i+1]))
+	}
+	opts = append(opts, "--label "+LabelKey+"="+p.Name)
 	line, err := scalar(strings.Join(opts, " "))
 	if err != nil {
 		return "", err
