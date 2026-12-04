@@ -38,26 +38,20 @@ var dbUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 // preset file does not hold.
 type serviceSpec struct {
 	Port   int
-	Health string            // docker health command
-	Env    map[string]string // extra env that the image needs to start
+	Health string // docker health command
 	// Apply is true when pit garage apply supports the service.
 	Apply bool
 }
 
 var serviceSpecs = map[string]serviceSpec{
-	"postgres": {Port: 5432, Health: "pg_isready -U postgres",
-		Env: map[string]string{"POSTGRES_PASSWORD": "postgres"}, Apply: true},
-	"mysql": {Port: 3306, Health: "mysqladmin ping -h 127.0.0.1 --silent",
-		Env: map[string]string{"MYSQL_ALLOW_EMPTY_PASSWORD": "yes"}, Apply: true},
-	"mariadb": {Port: 3306, Health: "healthcheck.sh --connect --innodb_initialized",
-		Env: map[string]string{"MARIADB_ALLOW_EMPTY_ROOT_PASSWORD": "1"}, Apply: true},
-	"redis":   {Port: 6379, Health: "redis-cli ping", Apply: true},
-	"valkey":  {Port: 6379, Health: "valkey-cli ping", Apply: true},
-	"mongodb": {Port: 27017, Health: "mongosh --quiet --eval 'db.hello().ok'"},
-	"elasticsearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",
-		Env: map[string]string{"xpack.security.enabled": "false"}},
-	"opensearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",
-		Env: map[string]string{"DISABLE_SECURITY_PLUGIN": "true", "DISABLE_INSTALL_DEMO_CONFIG": "true"}},
+	"postgres":      {Port: 5432, Health: "pg_isready -U postgres", Apply: true},
+	"mysql":         {Port: 3306, Health: "mysqladmin ping -h 127.0.0.1 --silent", Apply: true},
+	"mariadb":       {Port: 3306, Health: "healthcheck.sh --connect --innodb_initialized", Apply: true},
+	"redis":         {Port: 6379, Health: "redis-cli ping", Apply: true},
+	"valkey":        {Port: 6379, Health: "valkey-cli ping", Apply: true},
+	"mongodb":       {Port: 27017, Health: "mongosh --quiet --eval 'db.hello().ok'"},
+	"elasticsearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health"},
+	"opensearch":    {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health"},
 }
 
 // SupportsApply reports whether pit garage apply handles the preset.
@@ -158,9 +152,6 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	}
 	env := map[string]string{}
 	for k, v := range p.Env {
-		env[k] = v
-	}
-	for k, v := range spec.Env {
 		env[k] = v
 	}
 	if p.Name == "postgres" && user != "postgres" {

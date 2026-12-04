@@ -195,12 +195,12 @@ func TestBrewScriptsParse(t *testing.T) {
 	}
 }
 
-func TestOldFormatsUnchanged(t *testing.T) {
-	// The text of the code before the new formats.
+func TestPostgresFormatsGolden(t *testing.T) {
+	// The full text of three formats.
 	want := map[string]string{
-		"docker-args": "--tmpfs /var/lib/postgresql -e POSTGRES_INITDB_ARGS=--no-sync postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=512MB -c checkpoint_timeout=30min\n",
-		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
-		"env":         "POSTGRES_INITDB_ARGS=--no-sync\n",
+		"docker-args": "--tmpfs /var/lib/postgresql -e POSTGRES_INITDB_ARGS=--no-sync -e POSTGRES_PASSWORD=postgres postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=512MB -c checkpoint_timeout=30min\n",
+		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n            POSTGRES_PASSWORD: postgres\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
+		"env":         "POSTGRES_INITDB_ARGS=--no-sync\nPOSTGRES_PASSWORD=postgres\n",
 	}
 	p, _ := Get("postgres", "")
 	for f, w := range want {
@@ -229,6 +229,51 @@ func TestPresetImageDefaultTag(t *testing.T) {
 		first, _, _ := strings.Cut(p.Image, "/")
 		if strings.ContainsAny(first, ".:") && imageTag(p.Image) == "" {
 			t.Errorf("%s: image %q is not on Docker Hub and has no tag", n, p.Image)
+		}
+	}
+}
+
+// Each format that starts a container has the env that the image needs to
+// start, the same env as the services format.
+func TestStartEnvInEveryFormat(t *testing.T) {
+	need := map[string][]string{
+		"postgres":      {"POSTGRES_PASSWORD=postgres"},
+		"mysql":         {"MYSQL_ALLOW_EMPTY_PASSWORD=yes"},
+		"mariadb":       {"MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1"},
+		"elasticsearch": {"xpack.security.enabled=false", "discovery.type=single-node"},
+		"opensearch":    {"DISABLE_SECURITY_PLUGIN=true", "DISABLE_INSTALL_DEMO_CONFIG=true", "discovery.type=single-node"},
+	}
+	for _, n := range Names() {
+		p, _ := Get(n, "")
+		_, d := services(t, n, "", ServicesOptions{})
+		svcEnv := d.Services[n].Env
+		for _, kv := range need[n] {
+			k, v, _ := strings.Cut(kv, "=")
+			if svcEnv[k] != v {
+				t.Errorf("%s services: %s=%q", n, k, svcEnv[k])
+			}
+		}
+		args, _ := Format(p, "docker-args")
+		env, _ := Format(p, "env")
+		comp, _ := Format(p, "compose")
+		var c struct {
+			Services map[string]struct {
+				Environment map[string]string `yaml:"environment"`
+			} `yaml:"services"`
+		}
+		if err := yaml.Unmarshal([]byte(comp), &c); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range svcEnv {
+			if !strings.Contains(args, "-e "+quote(k+"="+v)+" ") {
+				t.Errorf("%s docker-args: no %s=%s in %s", n, k, v, args)
+			}
+			if !strings.Contains(env, k+"="+v+"\n") {
+				t.Errorf("%s env: no %s=%s", n, k, v)
+			}
+			if c.Services[n].Environment[k] != v {
+				t.Errorf("%s compose: no %s=%s", n, k, v)
+			}
 		}
 	}
 }

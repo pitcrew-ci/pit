@@ -1,9 +1,12 @@
 # Preset values for databases in CI. For CI only.
+# env holds every variable that the image needs to start. Each format that
+# starts a container uses it.
 postgres:
   image: postgres
   args: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "wal_level=minimal", "-c", "max_wal_senders=0", "-c", "max_wal_size=512MB", "-c", "checkpoint_timeout=30min"]
   env:
     POSTGRES_INITDB_ARGS: "--no-sync"
+    POSTGRES_PASSWORD: "postgres"
   tmpfs: ["/var/lib/postgresql/data"]
   notes:
     - "Run ANALYZE after seeding when autovacuum is off."
@@ -17,6 +20,8 @@ postgres:
 mysql:
   image: mysql
   args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
+  env:
+    MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
   tmpfs: ["/var/lib/mysql"]
   notes:
     - "Never use O_DIRECT on tmpfs."
@@ -30,6 +35,8 @@ mysql:
 mariadb:
   image: mariadb
   args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
+  env:
+    MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
   tmpfs: ["/var/lib/mysql"]
   notes:
     - "Never use O_DIRECT on tmpfs."
@@ -69,6 +76,7 @@ elasticsearch:
   env:
     discovery.type: "single-node"
     ingest.geoip.downloader.enabled: "false"
+    xpack.security.enabled: "false"
     ES_JAVA_OPTS: "-Xms512m -Xmx512m -XX:TieredStopAtLevel=1"
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
@@ -78,6 +86,8 @@ opensearch:
   image: opensearchproject/opensearch
   env:
     discovery.type: "single-node"
+    DISABLE_SECURITY_PLUGIN: "true"
+    DISABLE_INSTALL_DEMO_CONFIG: "true"
     OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m -XX:TieredStopAtLevel=1"
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
