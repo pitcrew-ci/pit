@@ -70,9 +70,8 @@ var pgSettings = []pgSetting{
 	{"full_page_writes", "off"},
 	{"wal_level", "minimal"},
 	{"max_wal_senders", "0"},
-	{"max_wal_size", "2GB"},
+	{"max_wal_size", "512MB"},
 	{"checkpoint_timeout", "30min"},
-	{"random_page_cost", "1.1"},
 }
 
 // ErrNoDocker means that the docker program is not in PATH.

@@ -1,14 +1,14 @@
 # Preset values for databases in CI. For CI only.
 postgres:
   image: postgres
-  args: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "wal_level=minimal", "-c", "max_wal_senders=0", "-c", "max_wal_size=2GB", "-c", "checkpoint_timeout=30min", "-c", "random_page_cost=1.1"]
+  args: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "wal_level=minimal", "-c", "max_wal_senders=0", "-c", "max_wal_size=512MB", "-c", "checkpoint_timeout=30min"]
   env:
     POSTGRES_INITDB_ARGS: "--no-sync"
   tmpfs: ["/var/lib/postgresql/data"]
   notes:
     - "Run ANALYZE after seeding when autovacuum is off."
     - "Template databases for tests: see pit garage pg-template."
-  conf: ["fsync = off", "synchronous_commit = off", "full_page_writes = off", "wal_level = minimal", "max_wal_senders = 0", "max_wal_size = 2GB", "checkpoint_timeout = 30min", "random_page_cost = 1.1"]
+  conf: ["fsync = off", "synchronous_commit = off", "full_page_writes = off", "wal_level = minimal", "max_wal_senders = 0", "max_wal_size = 512MB", "checkpoint_timeout = 30min"]
   brew:
     formula: postgresql
     version: "17"
