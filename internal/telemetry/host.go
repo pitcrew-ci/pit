@@ -158,7 +158,7 @@ func dpkgFindings(h Host) []Finding {
 	}
 	return []Finding{{"dpkg_unsafe_io", "INFO",
 		"The dpkg option force-unsafe-io is not set. An apt install does extra syncs.",
-		"Measure first. In a throwaway job, test the option with pit undercut."}}
+		"Measure first: time an apt install with and without force-unsafe-io in a throwaway job. pit does not set this option."}}
 }
 
 // dpkgUnsafeIO applies the lines of one dpkg config file to the state.
