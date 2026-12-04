@@ -29,6 +29,8 @@ import (
 // Options.OS, also on a macOS host.
 func TestMain(m *testing.M) {
 	hostGOOS = "linux"
+	// The tests do not read real devices.
+	hfsMark = func(string) (uint32, error) { return testMark, nil }
 	os.Exit(m.Run())
 }
 

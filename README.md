@@ -98,7 +98,8 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
   larger than 50 % of the memory. When DIR is already a RAM disk that pit
   made, pit makes no second one. The revert manifest must record the device,
-  and the device must have the recorded size and the volume name `pitcrew`.
+  and the device must have the recorded size and the recorded create date in
+  its HFS+ volume header.
   A call with another size keeps the old size and says so. When DIR is
   another mount point, also a RAM disk that pit did not make, pit refuses it.
   The result shows the device, for example `/dev/disk4`. `pit undercut --revert`
@@ -167,7 +168,7 @@ pit records each host change in `undercut-revert.json` before it makes the chang
 Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. On macOS, revert unmounts and detaches the RAM disks, and starts Spotlight indexing again on the volumes where pit stopped it. It does not combine with other options. Revert undoes only what pit can have made:
 
 - A unit must be in the list of `--hygiene`.
-- A macOS RAM disk must be a device of a `ram://` image in `hdiutil info`, with the recorded size, no partitions and the volume name `pitcrew`. It must be mounted on the recorded directory, or not mounted.
+- A macOS RAM disk must be a device of a `ram://` image in `hdiutil info`, with the recorded size, no partitions and the recorded HFS+ create date. It must be mounted on the recorded directory, or not mounted.
 - A macOS Spotlight volume must be in the output of `mdutil -s -a` with indexing off.
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.

@@ -4,7 +4,10 @@ package undercut
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -94,39 +97,50 @@ func ramImages(info string) map[string]ramImage {
 	return out
 }
 
-// volumeName reads the volume name of dev with diskutil info -plist.
-func volumeName(ctx context.Context, x Exec, dev string) (string, error) {
-	out, err := x.Output(ctx, "diskutil", "info", "-plist", dev)
+// hfsMark returns the create date in the HFS+ volume header of dev.
+// newfs_hfs writes it, so it marks one file system that pit made. Tests
+// change it.
+var hfsMark = readHFSMark
+
+// readHFSMark reads the first 4096 bytes of the raw device. The user who
+// attached the RAM disk can read it: CI measured that newfs_hfs writes it
+// without sudo.
+func readHFSMark(dev string) (uint32, error) {
+	f, err := os.Open("/dev/r" + strings.TrimPrefix(dev, "/dev/"))
 	if err != nil {
-		return "", fmt.Errorf("diskutil info failed for %s", dev)
+		return 0, err
 	}
-	return plistString(string(out), "VolumeName"), nil
+	defer f.Close()
+	buf := make([]byte, 4096)
+	if _, err := io.ReadFull(f, buf); err != nil {
+		return 0, err
+	}
+	return parseHFSMark(buf)
 }
 
-// plistString returns the <string> value after <key>key</key> in an XML
-// property list, or "".
-func plistString(plist, key string) string {
-	_, rest, ok := strings.Cut(plist, "<key>"+key+"</key>")
-	if !ok {
-		return ""
+// parseHFSMark reads the volume header at byte 1024: the signature "H+"
+// (or "HX" for a case-sensitive volume), and the create date at byte 16 of
+// the header.
+func parseHFSMark(b []byte) (uint32, error) {
+	if len(b) < 1024+20 {
+		return 0, errors.New("the device is too small")
 	}
-	rest = strings.TrimLeft(rest, " \t\r\n")
-	v, ok := strings.CutPrefix(rest, "<string>")
-	if !ok {
-		return ""
+	h := b[1024:]
+	if sig := string(h[0:2]); sig != "H+" && sig != "HX" {
+		return 0, errors.New("no HFS+ volume header")
 	}
-	v, _, ok = strings.Cut(v, "</string>")
-	if !ok {
-		return ""
+	c := binary.BigEndian.Uint32(h[16:20])
+	if c == 0 {
+		return 0, errors.New("the HFS+ volume header has no create date")
 	}
-	return v
+	return c, nil
 }
 
 // pitRamdisk reads the mount at dir. mounted is true when dir is a mount
 // point. ours is true only when the manifest has a ramdisk entry for dir
 // and the device, and the device agrees with it: a ram:// image with the
-// recorded size, no partitions, and the volume name of pit. img is the
-// image when ours is true.
+// recorded size, no partitions, and the recorded HFS+ create date. img is
+// the image when ours is true.
 func pitRamdisk(ctx context.Context, x Exec, dir, manifest string) (dev string, mounted, ours bool, img ramImage, err error) {
 	m, err := statMount(dir)
 	if err != nil || m.On != dir {
@@ -153,14 +167,11 @@ func pitRamdisk(ctx context.Context, x Exec, dir, manifest string) (dev string, 
 		return m.From, true, false, img, fmt.Errorf("hdiutil info failed")
 	}
 	img, ok := ramImages(string(info))[m.From]
-	if !ok || img.Partitioned || img.Sectors != entry.Sectors || entry.Volume != ramVolume {
+	if !ok || img.Partitioned || img.Sectors != entry.Sectors || entry.Created == 0 {
 		return m.From, true, false, img, nil
 	}
-	name, err := volumeName(ctx, x, m.From)
-	if err != nil {
-		return m.From, true, false, img, err
-	}
-	return m.From, true, name == ramVolume, img, nil
+	mark, err := hfsMark(m.From)
+	return m.From, true, err == nil && mark == entry.Created, img, nil
 }
 
 // applyRamdisk makes a RAM disk on macOS and mounts it on t.Dir. It is the
@@ -227,7 +238,7 @@ func applyRamdisk(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Res
 		undoDirs()
 		return Result{"ramdisk", "failed", "hdiutil attach gave no RAM device for " + t.Dir + note}
 	}
-	ch := Change{Kind: changeRamdisk, Target: t.Dir, Device: dev, Sectors: sectors, Volume: ramVolume}
+	ch := Change{Kind: changeRamdisk, Target: t.Dir, Device: dev, Sectors: sectors}
 	if err := addChange(manifest, ch); err != nil {
 		note := detach(ctx, x, dev, "")
 		undoDirs()
@@ -245,6 +256,18 @@ func applyRamdisk(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Res
 	if err := x.Run(ctx, "newfs_hfs", "-v", ramVolume, dev); err != nil {
 		return fail("newfs_hfs", "")
 	}
+	// The create date marks the file system. Revert and a second call
+	// accept the device only with this mark.
+	mark, err := hfsMark(dev)
+	if err != nil {
+		return fail("reading the HFS+ header ("+err.Error()+")", "")
+	}
+	marked := ch
+	marked.Created = mark
+	if err := replaceChange(manifest, ch, marked); err != nil {
+		return fail("writing the revert manifest ("+err.Error()+")", "")
+	}
+	ch = marked
 	if err := x.Run(ctx, "sudo", "-n", "mount", "-t", "hfs", "-o", "noatime,nobrowse", dev, t.Dir); err != nil {
 		return fail("mount", "")
 	}

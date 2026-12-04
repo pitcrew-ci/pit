@@ -76,7 +76,8 @@ echo "PIT_NOSYNC_LIB=$PIT_NOSYNC_LIB NOSYNC_MODE=$NOSYNC_MODE NOSYNC_DIR=$NOSYNC
 detail "mount (pit-ram)" sh -c "mount | grep pit-ram"
 pitdev="$(mount | awk '/ on (\/private)?\/tmp\/pit-ram \(/ { print $1; exit }')"
 if [ -n "$pitdev" ]; then
-	detail "diskutil info -plist $pitdev (the RAM disk of pit, mounted)" diskutil info -plist "$pitdev"
+	rawdev="/dev/r${pitdev#/dev/}"
+	detail "HFS+ volume header of $rawdev (mounted, bytes 1024 to 1055)" sh -c "dd if=$rawdev bs=4096 count=1 2>/dev/null | od -A d -t x1 -j 1024 -N 32"
 fi
 detail "hdiutil info" hdiutil info
 if mount | grep -Eq ' on (/private)?/tmp/pit-ram \(hfs'; then
@@ -120,7 +121,6 @@ if printf '%s\n' "$dev" | grep -Eq '^/dev/disk[0-9]+$'; then
 		fi
 		if mount | grep -q "^$dev on"; then
 			sudo -n umount "$tmp/m" || true
-			detail "diskutil info -plist $dev (a RAM disk, not mounted)" diskutil info -plist "$dev"
 			detail "hdiutil detach without sudo after sudo umount" hdiutil detach "$dev"
 		fi
 	fi

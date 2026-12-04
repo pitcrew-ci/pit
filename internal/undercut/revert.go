@@ -26,7 +26,7 @@ const (
 	changeRmdir  = "rmdir"  // Target is a mount point that pit made
 	// changeRamdisk: Target is the mount point of a macOS RAM disk. Device
 	// is the device that pit attached, Sectors is its size in 512-byte
-	// sectors, and Volume is the HFS+ volume name that pit gave it.
+	// sectors, and Created is the create date in its HFS+ volume header.
 	changeRamdisk = "ramdisk"
 	// changeSpotlight: Target is a macOS volume where pit stopped Spotlight
 	// indexing.
@@ -39,7 +39,7 @@ type Change struct {
 	Target  string `json:"target"`
 	Device  string `json:"device,omitempty"`
 	Sectors int64  `json:"sectors,omitempty"`
-	Volume  string `json:"volume,omitempty"`
+	Created uint32 `json:"hfs_created,omitempty"`
 }
 
 type manifest struct {
@@ -133,6 +133,21 @@ func addChange(path string, ch Change) error {
 	}
 	m.Changes = append(m.Changes, ch)
 	return writeManifest(path, m)
+}
+
+// replaceChange puts ch in the place of old in the manifest.
+func replaceChange(path string, old, ch Change) error {
+	m, err := readManifest(path)
+	if err != nil {
+		return err
+	}
+	for i := range m.Changes {
+		if m.Changes[i] == old {
+			m.Changes[i] = ch
+			return writeManifest(path, m)
+		}
+	}
+	return errors.New("no entry to replace")
 }
 
 // removeChange takes a change out of the manifest.
@@ -302,7 +317,8 @@ func partitionMounted(mountText, dev string) bool {
 
 // revertRamdisk unmounts and detaches a RAM disk that pit made. It acts only
 // on a device that agrees with the entry: a ram:// image in hdiutil info
-// with the recorded size, no partitions, and the volume name of pit. The
+// with the recorded size, no partitions, and the recorded HFS+ create date.
+// The
 // device must be mounted on the recorded folder or not mounted.
 func revertRamdisk(ctx context.Context, x Exec, ch Change) Result {
 	const a = "revert_ramdisk"
@@ -312,8 +328,8 @@ func revertRamdisk(ctx context.Context, x Exec, ch Change) Result {
 	if !ramDevice.MatchString(ch.Device) {
 		return Result{a, "skipped", "entry dropped: " + quoteTarget(ch.Device) + " is not a disk device"}
 	}
-	if ch.Sectors <= 0 || ch.Volume != ramVolume {
-		return Result{a, "skipped", "entry dropped: the entry for " + ch.Device + " has no size or no volume name of pit"}
+	if ch.Sectors <= 0 || ch.Created == 0 {
+		return Result{a, "skipped", "entry dropped: the entry for " + ch.Device + " has no size or no HFS+ mark"}
 	}
 	info, err := x.Output(ctx, "hdiutil", "info")
 	if err != nil {
@@ -339,8 +355,8 @@ func revertRamdisk(ctx context.Context, x Exec, ch Change) Result {
 	if on != "" && on != ch.Target {
 		return Result{a, "skipped", "entry dropped: " + ch.Device + " is mounted on " + on + ", not on " + ch.Target}
 	}
-	if name, err := volumeName(ctx, x, ch.Device); err != nil || name != ramVolume {
-		return Result{a, "skipped", "entry dropped: " + ch.Device + " has no volume named " + ramVolume + "; pit did not make it"}
+	if mark, err := hfsMark(ch.Device); err != nil || mark != ch.Created {
+		return Result{a, "skipped", "entry dropped: the HFS+ volume on " + ch.Device + " is not the one that pit made"}
 	}
 	if on != "" {
 		if err := x.Run(ctx, "sudo", "-n", "umount", ch.Target); err != nil {
