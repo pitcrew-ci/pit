@@ -210,6 +210,8 @@ pit telemetry --net --budget 120
 
 Options: `--disk-test`, `--net`, `--budget N`, `--strict`. When the download or the probe fails, pit writes an ERROR log record and exits 0. With `--strict` it exits 1. The checks are
 `thp_always`, `apt_timers`, `docker_json_log`, `dns_ndots` and `cpu_quota`.
+On Linux there are also the host-fact checks `root_mount_options`, `root_discard`,
+`dpkg_unsafe_io` and `docker_store`. They only read and report. They change nothing.
 On macOS there are also `spotlight_on`, `memory_pressure`, `rosetta`, `sip_off`
 and `no_docker`.
 
