@@ -4,7 +4,6 @@ package undercut
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,10 +14,6 @@ import (
 	"github.com/pitcrew-ci/pit/internal/ci"
 	"github.com/pitcrew-ci/pit/internal/fetch"
 )
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
 
 // execHint ends the reason of an applied nosync result on macOS.
 const execHint = "; start one program with: pit undercut exec -- COMMAND"
@@ -90,23 +85,14 @@ func applyNosync(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot st
 		}
 		vars = [][2]string{{"LD_PRELOAD", preload}, {"NOSYNC_MODE", o.Nosync}, {"NOSYNC_DIR", dir}, {"PIT_NOSYNC_LIB", path}}
 	}
-	if c.InActions && c.EnvFile != "" {
-		f, err := os.OpenFile(c.EnvFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return Result{"nosync", "failed", err.Error()}
-		}
-		defer f.Close()
-		for _, v := range vars {
-			if _, err := fmt.Fprintf(f, "%s=%s\n", v[0], v[1]); err != nil {
-				return Result{"nosync", "failed", err.Error()}
-			}
-		}
-		return Result{"nosync", "applied", "mode " + o.Nosync + ", " + file + hint}
+	printed, err := exportVars(c, out, vars)
+	if err != nil {
+		return Result{"nosync", "failed", err.Error()}
 	}
-	for _, v := range vars {
-		fmt.Fprintf(out, "export %s=%s\n", v[0], shellQuote(v[1]))
+	if printed {
+		return Result{"nosync", "applied", "mode " + o.Nosync + ", " + file + " (export lines printed)" + hint}
 	}
-	return Result{"nosync", "applied", "mode " + o.Nosync + ", " + file + " (export lines printed)" + hint}
+	return Result{"nosync", "applied", "mode " + o.Nosync + ", " + file + hint}
 }
 
 // clearOldRecords removes the record files and the .last-convert file of an

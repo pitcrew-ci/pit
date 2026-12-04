@@ -13,13 +13,17 @@ import (
 
 // Options are the settings of one undercut run.
 type Options struct {
-	Profile   string // fast or durable
-	Nosync    string // skip, count or off
-	Tmpfs     []TmpfsSpec
-	Hygiene   bool
-	CheckBins []string
-	AllowFork bool
-	Strict    bool
+	Profile string // fast or durable
+	Nosync  string // skip, count or off
+	// Seccomp is "", off or file. SeccompDefault is a Docker default
+	// seccomp profile that replaces the embedded one.
+	Seccomp        string
+	SeccompDefault string
+	Tmpfs          []TmpfsSpec
+	Hygiene        bool
+	CheckBins      []string
+	AllowFork      bool
+	Strict         bool
 	// AllowPersistent allows host changes on a runner that can live after the job.
 	AllowPersistent bool
 	Version         string // the pit version, for the OTLP resource

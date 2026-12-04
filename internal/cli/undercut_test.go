@@ -233,3 +233,32 @@ func TestStableMtimeUsage(t *testing.T) {
 		t.Errorf("two arguments: err = %v, want exit code 2", err)
 	}
 }
+
+func TestUndercutSeccompDaemonIsUsageError(t *testing.T) {
+	_, err := runRoot(t, "undercut", "--seccomp", "daemon")
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--seccomp daemon is not in this version; use file") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUndercutSeccompBadValue(t *testing.T) {
+	_, err := runRoot(t, "undercut", "--seccomp", "x")
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--seccomp must be off or file") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUndercutSeccompDefaultNeedsFile(t *testing.T) {
+	_, err := runRoot(t, "undercut", "--seccomp-default", "f")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err = %v, want exit code 2", err)
+	}
+}
+
+func TestUndercutRevertRejectsSeccomp(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	_, err := runRoot(t, "undercut", "--revert", "--seccomp", "file")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err = %v, want exit code 2", err)
+	}
+}

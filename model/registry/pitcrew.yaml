@@ -55,6 +55,14 @@ groups:
               value: revert_umount
               brief: Unmount a tmpfs directory that pit mounted.
               stability: development
+            - id: seccomp
+              value: seccomp
+              brief: Permit the no-sync seccomp filter for pit undercut exec.
+              stability: development
+            - id: seccomp_profile
+              value: seccomp_profile
+              brief: Write the no-sync seccomp profile file for containers.
+              stability: development
             - id: ramdisk
               value: ramdisk
               brief: A RAM disk on macOS.

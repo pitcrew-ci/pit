@@ -13,12 +13,13 @@ import (
 
 func newUndercutCmd(version string) *cobra.Command {
 	var (
-		profile, nosync string
-		tmpfs, bins     []string
-		hygiene, fork   bool
-		strict          bool
-		persistent      bool
-		revert          bool
+		profile, nosync             string
+		seccompMode, seccompDefault string
+		tmpfs, bins                 []string
+		hygiene, fork               bool
+		strict                      bool
+		persistent                  bool
+		revert                      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "undercut",
@@ -29,6 +30,12 @@ On macOS, pit does not insert the library into the job. It writes
 PIT_NOSYNC_LIB, and "pit undercut exec -- COMMAND" starts one program with
 the library. --tmpfs makes a RAM disk, and --hygiene stops Spotlight
 indexing.
+
+--seccomp file writes the profile file seccomp-nosync.json for containers
+and sets two variables: PIT_SECCOMP_PROFILE (the path of the file, for
+docker run --security-opt seccomp=$PIT_SECCOMP_PROFILE) and PIT_SECCOMP=skip
+(the permit for pit undercut exec --seccomp). The filter makes fsync and the
+other sync calls return 0, so it hides sync errors from the program.
 
 Host changes (tmpfs mounts, stopped and masked units) are for a runner that
 ends with the job. pit treats a runner as persistent when it is not in GitHub
@@ -62,11 +69,21 @@ ends with the job, for example an ARC pod.`,
 			if profile != "fast" && profile != "durable" {
 				return usageErr(fmt.Errorf("--profile must be fast or durable"))
 			}
+			if seccompMode == "daemon" {
+				return usageErr(fmt.Errorf("--seccomp daemon is not in this version; use file"))
+			}
+			if seccompMode != "off" && seccompMode != "file" {
+				return usageErr(fmt.Errorf("--seccomp must be off or file"))
+			}
+			if seccompDefault != "" && seccompMode != "file" {
+				return usageErr(fmt.Errorf("--seccomp-default needs --seccomp file"))
+			}
 			if nosync != "skip" && nosync != "count" && nosync != "off" {
 				return usageErr(fmt.Errorf("--nosync must be skip, count or off"))
 			}
 			o := undercut.Options{
 				Profile: profile, Nosync: nosync, Hygiene: hygiene,
+				Seccomp: seccompMode, SeccompDefault: seccompDefault,
 				CheckBins: bins, AllowFork: fork, Strict: strict, Version: version,
 				AllowPersistent: persistent || os.Getenv("PIT_RUNNER_EPHEMERAL") == "1",
 			}
@@ -92,6 +109,8 @@ ends with the job, for example an ARC pod.`,
 	f := cmd.Flags()
 	f.StringVar(&profile, "profile", "fast", "fast or durable")
 	f.StringVar(&nosync, "nosync", "skip", "skip, count or off")
+	f.StringVar(&seccompMode, "seccomp", "off", "off or file: write the no-sync seccomp profile for containers and permit pit undercut exec --seccomp")
+	f.StringVar(&seccompDefault, "seccomp-default", "", "a Docker default seccomp profile to use in place of the embedded one")
 	f.StringArrayVar(&tmpfs, "tmpfs", nil, "mount a tmpfs (a RAM disk on macOS), DIR:SIZE (repeat for more)")
 	f.BoolVar(&hygiene, "hygiene", false, "stop background units of the image (macOS: Spotlight indexing)")
 	f.StringArrayVar(&bins, "check-bin", []string{"go", "docker"}, "warn when this program cannot get the library (repeat for more; macOS default: postgres, mysqld, redis-server, python3, node, go)")
