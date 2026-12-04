@@ -267,6 +267,7 @@ pit garage list
 pit garage preset postgres --version 17 --format docker-args
 pit garage preset postgres --version 17 --format services
 pit garage apply postgres
+pit garage prepull postgres:17 redis:8
 ```
 
 Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`,
@@ -360,6 +361,41 @@ pit garage pg-template helper jest
 ```
 
 The connection comes from `--dsn`, then `DATABASE_URL`, then the libpq variables. `pit` connects over TCP or a Unix socket and never runs `docker exec`. `--strategy auto` reads `SHOW fsync` and picks `legacy` before PostgreSQL 15, `file_copy` when fsync is off, and `wal_log` when fsync is on. `clone` (PostgreSQL 18) only with `--strategy clone`: it was not faster than `file_copy` in our measurement. The server refuses a strategy: `pit` retries one time without the clause and logs a warning. The `url` and `env` outputs hold the password: keep them out of the job log. The measured times are in the docs page. Helper files: `jest`, `pytest`, `go`.
+
+### pit garage prepull
+
+Pulls container images in the background, before the step that starts them.
+
+```sh
+pit garage prepull postgres:17 redis:8    # returns at once
+pit garage prepull --compose compose.yaml # the images of a Compose file
+npm ci                                    # the pulls run during this step
+docker compose up -d --wait               # waits for the same layers
+pit garage prepull --wait                 # optional: one result line for each image
+```
+
+- The command starts a separate process and returns at once. The job goes on.
+- A later `docker compose up` or `docker run` waits for the layers of a
+  running pull. It pulls no layer a second time.
+- A failed pull does not fail the job. The later start pulls the image again
+  and reports the error. `pit garage prepull --wait` prints the result of
+  each image. The log of each pull is in the folder `prepull` of the results
+  folder.
+- When a Compose file cannot be read, pit prints a skip line and exits
+  with 0.
+- When there is no `docker` program, the command exits with 1, as
+  `pit garage apply` does.
+
+Use it for a job that starts containers in a step: `docker compose up`,
+`docker run`, or a test library that starts containers. A `services:` entry
+gets no gain, because the runner pulls those images before the first step.
+
+Measured on `ubuntu-24.04` with two stacks (postgres with redis, and mysql
+with elasticsearch): the total time of the install step plus
+`docker compose up --wait` fell by 24 % and by 13 %. The pull uses CPU and
+network during the install step, so that step alone can be slower (12 % in
+one experiment). The pull counts against the rate limit of the registry, as
+each pull does. The command does not work on Windows.
 
 ### pit summary
 

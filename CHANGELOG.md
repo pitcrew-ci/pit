@@ -12,6 +12,14 @@
   size. The command is opt-in. Measured on `ubuntu-24.04` with a warm
   `GOCACHE`: `go test ./...` of cli/cli -87 %, of gotify/server -61 %. The
   command took 35 to 45 ms, and `git status` showed no change.
+- `pit garage prepull IMAGE...` and `pit garage prepull --compose FILE` pull
+  container images in a background process and return at once. A later
+  `docker compose up` or `docker run` waits for the same layers. A failed
+  pull does not fail the job. `pit garage prepull --wait` prints one result
+  line for each image. The command is opt-in. Measured on `ubuntu-24.04`
+  with two stacks: the total time of the install step plus
+  `docker compose up --wait` fell by 24 % and by 13 %. A `services:` entry
+  gets no gain.
 
 ## 0.3.2 (not released)
 
