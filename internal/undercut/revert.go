@@ -47,6 +47,8 @@ type Change struct {
 	Sectors int64  `json:"sectors,omitempty"`
 	Created uint32 `json:"hfs_created,omitempty"`
 	Value   string `json:"value,omitempty"`
+	// Job is the job of an env entry (see jobID). It is empty outside GitHub Actions.
+	Job string `json:"job,omitempty"`
 }
 
 type manifest struct {
@@ -484,7 +486,13 @@ func revertEnv(c ci.Context, ch Change, out io.Writer) Result {
 	if !known {
 		return Result{a, "skipped", "entry dropped: " + plainName(name) + " is not a variable that pit sets"}
 	}
-	if os.Getenv(name) != ch.Value {
+	if ch.Job != jobID(c) {
+		return Result{a, "skipped", "entry dropped: " + name + " belongs to another job; pit keeps the value"}
+	}
+	switch got := os.Getenv(name); {
+	case got == "":
+		return Result{a, "skipped", name + " is not set in this environment; pit keeps it as it is"}
+	case got != ch.Value:
 		return Result{a, "skipped", name + " has a value that pit did not set; pit keeps it"}
 	}
 	if _, err := exportVars(c, out, [][2]string{{name, ""}}); err != nil {
@@ -502,4 +510,14 @@ func plainName(s string) string {
 		return s
 	}
 	return quoteTarget(s)
+}
+
+// jobID names the job of a run. An env entry holds it, because the manifest
+// of a persistent runner lives after the job, and the values in GITHUB_ENV do
+// not. Outside GitHub Actions there is no job, so the id is empty.
+func jobID(c ci.Context) string {
+	if !c.InActions {
+		return ""
+	}
+	return c.RunID + "/" + c.RunAttempt + "/" + c.Job
 }

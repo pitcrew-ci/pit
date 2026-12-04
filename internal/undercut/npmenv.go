@@ -38,33 +38,41 @@ func userSet(environ []string, name string) bool {
 // It gives one result for each variable.
 func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer) []Result {
 	const a = "npm_env"
-	var results []Result
+	byName := map[string]Result{}
 	var vars [][2]string
 	for _, v := range NpmQuietVars {
 		if userSet(environ, v[0]) {
-			results = append(results, Result{a, "skipped", v[0] + ": the job sets it already; pit keeps that value"})
+			byName[v[0]] = Result{a, "skipped", v[0] + ": the job sets it already; pit keeps that value"}
 			continue
 		}
 		vars = append(vars, v)
+	}
+	// ordered gives the results in the order of NpmQuietVars.
+	ordered := func() []Result {
+		var res []Result
+		for _, v := range NpmQuietVars {
+			res = append(res, byName[v[0]])
+		}
+		return res
 	}
 	// The write is all or nothing. When a manifest write or the export
 	// fails, pit takes back the entries that it wrote, so that no entry stays
 	// for a variable that pit did not export.
 	var added []Change
-	rollback := func() {
-		for _, ch := range added {
-			removeChange(manifest, ch)
-		}
-	}
 	fail := func(err error) []Result {
-		rollback()
-		for range vars {
-			results = append(results, Result{a, "failed", err.Error()})
+		msg := err.Error()
+		for _, ch := range added {
+			if rerr := removeChange(manifest, ch); rerr != nil {
+				msg += "; could not take back the manifest entry for " + ch.Target + ": " + rerr.Error()
+			}
 		}
-		return results
+		for _, v := range vars {
+			byName[v[0]] = Result{a, "failed", msg}
+		}
+		return ordered()
 	}
 	for _, v := range vars {
-		ch := Change{Kind: changeEnv, Target: v[0], Value: v[1]}
+		ch := Change{Kind: changeEnv, Target: v[0], Value: v[1], Job: jobID(c)}
 		had := hasChange(manifest, ch)
 		if err := addChange(manifest, ch); err != nil {
 			return fail(err)
@@ -74,7 +82,7 @@ func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer)
 		}
 	}
 	if len(vars) == 0 {
-		return results
+		return ordered()
 	}
 	printed, err := exportVars(c, out, vars)
 	if err != nil {
@@ -85,9 +93,9 @@ func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer)
 		if printed {
 			reason += " (export lines printed)"
 		}
-		results = append(results, Result{a, "applied", reason})
+		byName[v[0]] = Result{a, "applied", reason}
 	}
-	return results
+	return ordered()
 }
 
 // hasChange reports whether the manifest holds the change already.

@@ -53,7 +53,9 @@ writes nothing.
 
 pit records each host change in the revert manifest (undercut-revert.json)
 in the results folder. On macOS this includes each RAM disk and each volume
-where pit stopped Spotlight indexing. Run pit undercut --revert to undo the changes. It is
+where pit stopped Spotlight indexing. Run pit undercut --revert to undo the changes. It also clears the npm variables
+that --npm-env quiet set, when they still have the value false and belong to the
+same job (the same GitHub Actions run, attempt and job). It is
 safe to run it more than once.
 On a persistent runner, the manifest is in the state folder
 ($XDG_STATE_HOME/pitcrew or ~/.local/state/pitcrew), because the runner
@@ -129,7 +131,7 @@ ends with the job, for example an ARC pod.`,
 	f.BoolVar(&strict, "strict", false, "exit 1 when an action is skipped or fails")
 	f.BoolVar(&persistent, "allow-persistent", false, "allow host changes (tmpfs, hygiene) and nosync skip on a persistent runner")
 	f.BoolVar(&persistent, "ephemeral", false, "same as --allow-persistent: this runner ends with the job (also PIT_RUNNER_EPHEMERAL=1)")
-	f.BoolVar(&revert, "revert", false, "undo the host changes that pit recorded (safe to repeat)")
+	f.BoolVar(&revert, "revert", false, "undo the host changes that pit recorded, and clear the npm variables that pit set (safe to repeat)")
 	cmd.AddCommand(newUndercutSelftestCmd(), newUndercutExecCmd(version), newUndercutStableMtimeCmd(version))
 	return cmd
 }

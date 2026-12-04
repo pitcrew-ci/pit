@@ -107,7 +107,7 @@ func TestNpmEnvInActions(t *testing.T) {
 		t.Fatalf("manifest: %+v", m)
 	}
 	for i, ch := range m.Changes {
-		if ch != (Change{Kind: "env", Target: npmNames[i], Value: "false"}) {
+		if ch != (Change{Kind: "env", Target: npmNames[i], Value: "false", Job: jobID(c)}) {
 			t.Errorf("change %d: %+v", i, ch)
 		}
 	}
@@ -383,7 +383,7 @@ func TestRevertEnvOutsideActions(t *testing.T) {
 func TestRevertEnvKeepsChangedValue(t *testing.T) {
 	_, envf := npmSetup(t)
 	c := actionsCtx(envf)
-	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false"}); err != nil {
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false", Job: jobID(c)}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("NPM_CONFIG_FUND", "true")
@@ -458,5 +458,90 @@ func TestNpmEnvSecondCall(t *testing.T) {
 	}
 	if applied != 4 {
 		t.Fatalf("revert: %+v", rv)
+	}
+}
+
+func jobCtx(envf, run, job string) ci.Context {
+	c := actionsCtx(envf)
+	c.RunID, c.RunAttempt, c.Job = run, "1", job
+	return c
+}
+
+func TestRevertEnvOtherJobKeepsUserValue(t *testing.T) {
+	_, envf := npmSetup(t)
+	// Job 1 applies and ends with no revert. The manifest outlives the job.
+	c1 := jobCtx(envf, "1", "build")
+	if _, err := Run(context.Background(), c1, Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet"}, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Job 2 sets the value itself and reverts.
+	c2 := jobCtx(envf, "2", "build")
+	t.Setenv("NPM_CONFIG_AUDIT", "false")
+	res, err := Revert(context.Background(), c2, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(envf); len(b) != 0 {
+		t.Fatalf("env file: %q", b)
+	}
+	for _, r := range revertEnvResults(res) {
+		if r.Result != "skipped" || !strings.Contains(r.Reason, "belongs to another job") {
+			t.Errorf("result: %+v", r)
+		}
+	}
+	if len(revertEnvResults(res)) != 4 || envChanges(t, c2) != 0 {
+		t.Fatalf("results: %+v, entries %d", res, envChanges(t, c2))
+	}
+}
+
+func TestRevertEnvSameJob(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := jobCtx(envf, "7", "build")
+	applyQuiet(t, c)
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range revertEnvResults(res) {
+		if r.Result != "applied" {
+			t.Errorf("result: %+v", r)
+		}
+	}
+}
+
+func TestRevertEnvNotSet(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := actionsCtx(envf)
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false", Job: jobID(c)}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := revertEnvResults(res)
+	if len(r) != 1 || r[0].Result != "skipped" || r[0].Reason != "NPM_CONFIG_FUND is not set in this environment; pit keeps it as it is" {
+		t.Fatalf("results: %+v", res)
+	}
+}
+
+func TestNpmEnvResultsInListOrder(t *testing.T) {
+	_, envf := npmSetup(t)
+	t.Setenv("NPM_CONFIG_FUND", "true")
+	res, err := Run(context.Background(), actionsCtx(envf), Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := npmResults(res)
+	if len(n) != 4 {
+		t.Fatalf("results: %+v", n)
+	}
+	for i, r := range n {
+		if !strings.Contains(r.Reason, npmNames[i]) {
+			t.Errorf("result %d out of order: %+v", i, r)
+		}
 	}
 }

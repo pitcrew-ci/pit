@@ -22,8 +22,9 @@
 - `pit undercut --revert` clears each npm variable that pit set, when the
   variable still has the value `false`. In GitHub Actions, pit writes an empty
   value to `GITHUB_ENV`, and npm ignores an empty value. Elsewhere, pit prints
-  `unset` lines: use `eval "$(pit undercut --revert)"`. The signature of
-  `undercut.Revert` has a new parameter, the writer for these lines.
+  `unset` lines: use `eval "$(pit undercut --revert)"`. In GitHub Actions, revert
+  acts only on entries of the same job, so a value that a later job sets itself
+  stays.
 
 ## 0.4.1
 
