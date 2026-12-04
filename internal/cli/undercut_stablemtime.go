@@ -33,7 +33,9 @@ after the checkout and before go test.
 --time blob (default): each file that git tracks gets 2000-01-01 plus a
 number of seconds from its git blob id. A file with new content gets a new
 time. A file that git does not track keeps its time. pit reads the ids with
-one "git ls-files -s -z" call. It reads no file content.
+one "git ls-files -s -z" call. It reads no file content. The time comes
+from the committed content, so run the command directly after the checkout,
+before a step changes tracked files.
 
 --time fixed: each file gets 2000-01-01. WARNING: go test can report an old
 result when a test data file changes and keeps its size.

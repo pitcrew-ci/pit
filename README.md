@@ -194,7 +194,9 @@ The job must also restore the Go build cache (`GOCACHE`).
 - `--time blob` (default). Each file that git tracks gets 2000-01-01 plus a
   number of seconds from its git blob id. A file with new content gets a new
   time. A file that git does not track keeps its time. pit reads the ids
-  with one `git ls-files -s -z` call. It reads no file content.
+  with one `git ls-files -s -z` call. It reads no file content. The time
+  comes from the committed content, so run the command directly after the
+  checkout, before a step changes tracked files.
 - `--time fixed`. Each file gets 2000-01-01. `go test` can report an old
   result when a test data file changes and keeps its size. pit prints a
   warning line in this mode.
@@ -379,8 +381,12 @@ pit garage prepull --wait                 # optional: one result line for each i
   running pull. It pulls no layer a second time.
 - A failed pull does not fail the job. The later start pulls the image again
   and reports the error. `pit garage prepull --wait` prints the result of
-  each image. The log of each pull is in the folder `prepull` of the results
-  folder.
+  each image of each call that it has not reported yet, also of a call that
+  is finished. The log of each pull is in the folder `prepull` of the results
+  folder. No later call deletes a log.
+- `docker compose config --images` also lists the image name of a service
+  with `build:`. The pull of that name can fail, and `--wait` then prints a
+  `failed` line.
 - When a Compose file cannot be read, pit prints a skip line and exits
   with 0.
 - When there is no `docker` program, the command exits with 1, as
@@ -551,7 +557,9 @@ a failure with `--strict` or a failure of `export`, 2 for a usage error.
 - CI only. Never use the settings of `pit garage` or `pit undercut` in production.
 - `pit undercut stable-mtime --time fixed` can make `go test` report an old
   result when a test data file changes and keeps its size. The default mode
-  `blob` does not have this risk for files that git tracks.
+  `blob` does not have this risk for files that git tracks, if you run it
+  directly after the checkout, before a step changes tracked files. The time
+  comes from the committed content.
 - Downloads are pinned by tag and checked against `SHA256SUMS`. If a sum
   does not match, pit deletes the file, never loads it, and writes an ERROR log record.
 - pit never writes `/etc/ld.so.preload`. It never records secrets, host
