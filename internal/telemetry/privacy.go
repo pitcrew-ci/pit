@@ -173,7 +173,7 @@ func cgroup(in map[string]any, f func(string) string) any {
 	return out
 }
 
-var wellKnownMounts = map[string]bool{"/": true, "/tmp": true, "/var/lib/docker": true, "/mnt": true}
+var wellKnownMounts = map[string]bool{"/": true, "/tmp": true, "/var/lib/docker": true, "/mnt": true, "/System/Volumes/Data": true}
 
 func mountLabel(path string) string {
 	// A label from an earlier Sanitize call stays as it is.

@@ -3,6 +3,7 @@
 package telemetry
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -71,6 +72,61 @@ func TestSanitizeKeepsMountLabels(t *testing.T) {
 	d := Sanitize(m)["disk"].(map[string]any)["filesystems"].([]any)
 	if d[0].(map[string]any)["mount"] != "other" || d[1].(map[string]any)["mount"] != "/" {
 		t.Fatalf("%v", d)
+	}
+}
+
+func TestSanitizeKeepsMacosDataMount(t *testing.T) {
+	raw := `{"schema":"pitcrew.runner-probe/v1","probe_version":2,
+"disk":{"filesystems":[{"path":"/System/Volumes/Data","mount":"/System/Volumes/Data","fstype":"apfs","size_mb":1}]}}`
+	m, _ := ParseProbe([]byte(raw))
+	d := Sanitize(m)["disk"].(map[string]any)["filesystems"].([]any)
+	if d[0].(map[string]any)["mount"] != "/System/Volumes/Data" {
+		t.Fatalf("%v", d)
+	}
+}
+
+// TestSanitizeMacOS gives Sanitize a noisy macOS probe file: a host name,
+// /Users paths, a volume UUID and a volume name. None of them may stay, and
+// the 32 keys of the macos section stay.
+func TestSanitizeMacOS(t *testing.T) {
+	t.Setenv("HOME", "/Users/alice")
+	raw := `{"schema":"pitcrew.runner-probe/v1","probe_version":2,
+"meta":{"schema":"pitcrew.runner-probe/v1","clock_resolution_ms":10,"runner_name":"Alices-MacBook-Pro"},
+"os":{"hostname":"Alices-MacBook-Pro.local","nodename":"Alices-MacBook-Pro.local","pretty_name":"macOS 15.8.2","kernel_release":"24.6.0"},
+"runner":{"user":"alice","home":"/Users/alice","work_dir":"/Users/alice/actions-runner/_work"},
+"disk":{"filesystems":[{"path":"/System/Volumes/Data","mount":"/System/Volumes/Data","device":"/dev/disk3s5","fstype":"apfs","volume_uuid":"5E1C0A7B-1D2E-4F3A-9B8C-7D6E5F4A3B2C","size_mb":100},
+ {"path":"/Users/alice/actions-runner/_work","mount":"/Volumes/Alice Backup","device":"/dev/disk6s1","fstype":"apfs","size_mb":100}]},
+"toolchains":{"go":"go1.27"},
+"macos":{"sip_status":"disabled","spotlight_root":"enabled","memory_pressure_level":1,"page_size":16384,
+"pages_free":1,"pages_active":2,"pages_inactive":3,"pages_wired":4,"pages_compressed":5,
+"pageins":6,"pageouts":7,"swapins":8,"swapouts":9,"mem_available_mb":10,
+"rosetta_translated":0,"rosetta_installed":false,"root_fs_personality":"APFS","root_solid_state":1,
+"root_virtual":1,"root_block_size":4096,"root_encrypted":0,"ram_disks":1,
+"softwareupdate_auto_check":0,"timemachine_auto_backup":null,"brew_prefix_kind":"opt_homebrew",
+"brew_version":"Homebrew 4.4.0","xcode_version":"Xcode 16.4","hw_model":"VirtualMac2,1",
+"perflevel0_cpus":3,"perflevel1_cpus":null,"cachelinesize":128,"l2cachesize":4194304,
+"volume_name":"Alice HD","volume_uuid":"5E1C0A7B-1D2E-4F3A-9B8C-7D6E5F4A3B2C","serial":"C02XYZ","home":"/Users/alice"}}`
+	m, err := ParseProbe([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Sanitize(m)
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"Alices-MacBook-Pro", "/Users/alice", "alice", "Alice", "5E1C0A7B", "C02XYZ", "Alice HD"} {
+		if strings.Contains(string(b), bad) {
+			t.Errorf("%q stays in the output: %s", bad, b)
+		}
+	}
+	mac, ok := out["macos"].(map[string]any)
+	if !ok || len(mac) != 32 {
+		t.Fatalf("macos section: %v", out["macos"])
+	}
+	fs := out["disk"].(map[string]any)["filesystems"].([]any)
+	if fs[0].(map[string]any)["mount"] != "/System/Volumes/Data" || fs[1].(map[string]any)["mount"] != "other" {
+		t.Fatalf("%v", fs)
 	}
 }
 
