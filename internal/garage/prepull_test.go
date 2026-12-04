@@ -249,3 +249,64 @@ func TestPrepullStartKeepsDashNames(t *testing.T) {
 		t.Fatalf("calls %v", f.calls)
 	}
 }
+
+func TestPrepullStartOrder(t *testing.T) {
+	dir := t.TempDir()
+	// While the worker starts, the call must not be visible: ID.images is the
+	// last file. A second start or a wait in that window must see nothing to
+	// delete and nothing to report.
+	spawn := func(d, id string, _ []string) (int, error) {
+		if exists(filepath.Join(d, id+".images")) {
+			t.Error("ID.images exists before the spawn")
+		}
+		if res := PrepullWait(d, time.Second, aliveSet(), noSleep); res != nil {
+			t.Errorf("wait saw the call: %v", res)
+		}
+		return 21, nil
+	}
+	id, _, err := PrepullStart(dir, []string{"a:1"}, time.Unix(0, 40), aliveSet(), spawn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(readFile(t, filepath.Join(dir, id+".pid"))); got != "21" {
+		t.Fatalf("pid %q", got)
+	}
+}
+
+func TestPrepullCleanKeepsPidOnlyCall(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "50.pid"), []byte("31\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	var calls []spawnCall
+	if _, _, err := PrepullStart(dir, []string{"a:1"}, time.Unix(0, 51), aliveSet(31), fakeSpawn(32, &calls)); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "50.pid")) {
+		t.Fatal("a call that starts was deleted")
+	}
+}
+
+func TestPrepullCleanDeadCall(t *testing.T) {
+	dir := t.TempDir()
+	var calls []spawnCall
+	id1, _, err := PrepullStart(dir, []string{"a:1"}, time.Unix(0, 60), aliveSet(), fakeSpawn(41, &calls))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The worker 41 is dead and wrote no .done: the next start deletes the call.
+	id2, _, err := PrepullStart(dir, []string{"b:2"}, time.Unix(0, 61), aliveSet(), fakeSpawn(42, &calls))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(dir, id1+".images")) || !exists(filepath.Join(dir, id2+".images")) {
+		t.Fatalf("files %v", names(t, dir))
+	}
+}
+
+func TestPrepullWorkerStateError(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "none")
+	if err := PrepullWorker(context.Background(), &fakeDocker{}, dir, "1", []string{"a:1"}); err == nil {
+		t.Fatal("no error")
+	}
+}

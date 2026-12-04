@@ -25,11 +25,11 @@ var ErrPrepullUnsupported = errors.New("pit garage prepull is not supported on t
 type Spawn func(dir, id string, images []string) (pid int, err error)
 
 const (
-	prepullPoll   = 200 * time.Millisecond
-	prepullAgain  = "the later start pulls the image again"
-	statusOK      = "ok"
-	statusFail    = "fail"
-	statusFieldSp = "\t"
+	prepullPoll  = 200 * time.Millisecond
+	prepullAgain = "the later start pulls the image again"
+	statusOK     = "ok"
+	statusFail   = "fail"
+	statusSep    = "\t"
 )
 
 // ComposeImages returns the images of a compose file, one for each line of
@@ -63,17 +63,33 @@ func PrepullStart(dir string, images []string, now time.Time, alive func(pid int
 	}
 	cleanFinished(dir, alive)
 	id = strconv.FormatInt(now.UnixNano(), 10)
-	if err := os.WriteFile(filepath.Join(dir, id+".images"), []byte(strings.Join(list, "\n")+"\n"), 0o640); err != nil {
-		return "", 0, err
-	}
+	// Write order matters. ID.images marks a call, and a call without a live
+	// ID.pid counts as dead: cleanFinished deletes it and PrepullWait reports
+	// "stopped early". So ID.images comes last, after the worker runs and
+	// ID.pid exists. Each file appears whole (write to a temporary name, then
+	// rename). The worker takes its images from its arguments, not from
+	// ID.images. If the pid write fails, the worker still runs; the caller
+	// gets the error and the next cleanup deletes the call files.
 	pid, err := spawn(dir, id, list)
 	if err != nil {
 		return "", 0, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, id+".pid"), []byte(strconv.Itoa(pid)+"\n"), 0o640); err != nil {
+	if err := writeWhole(filepath.Join(dir, id+".pid"), []byte(strconv.Itoa(pid)+"\n")); err != nil {
+		return "", 0, err
+	}
+	if err := writeWhole(filepath.Join(dir, id+".images"), []byte(strings.Join(list, "\n")+"\n")); err != nil {
 		return "", 0, err
 	}
 	return id, len(list), nil
+}
+
+// writeWhole writes a file so that a reader sees all of it or none of it.
+func writeWhole(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o640); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // callIDs returns the IDs of the calls in dir, sorted by number.
@@ -180,9 +196,9 @@ func PrepullWorker(ctx context.Context, r Runner, dir, id string, images []strin
 			if e := os.WriteFile(filepath.Join(dir, id+"."+strconv.Itoa(i)+".log"), []byte(text), 0o640); e != nil {
 				note(e)
 			}
-			line := strconv.Itoa(i) + statusFieldSp + statusOK + statusFieldSp + strconv.FormatFloat(secs, 'f', 1, 64) + "\n"
+			line := strconv.Itoa(i) + statusSep + statusOK + statusSep + strconv.FormatFloat(secs, 'f', 1, 64) + "\n"
 			if perr != nil {
-				line = strconv.Itoa(i) + statusFieldSp + statusFail + statusFieldSp + oneLine(perr.Error()) + "\n"
+				line = strconv.Itoa(i) + statusSep + statusFail + statusSep + oneLine(perr.Error()) + "\n"
 			}
 			if _, e := status.WriteString(line); e != nil {
 				note(e)
@@ -190,10 +206,11 @@ func PrepullWorker(ctx context.Context, r Runner, dir, id string, images []strin
 		}()
 	}
 	wg.Wait()
-	if werr != nil {
-		return werr
+	// The done file is the last file, also after a log write error.
+	if e := os.WriteFile(filepath.Join(dir, id+".done"), nil, 0o640); e != nil {
+		note(e)
 	}
-	return os.WriteFile(filepath.Join(dir, id+".done"), nil, 0o640)
+	return werr
 }
 
 type pullStatus struct {
@@ -208,7 +225,7 @@ func readStatus(dir, id string) map[int]pullStatus {
 		return out
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.SplitN(line, statusFieldSp, 3)
+		f := strings.SplitN(line, statusSep, 3)
 		if len(f) != 3 {
 			continue
 		}

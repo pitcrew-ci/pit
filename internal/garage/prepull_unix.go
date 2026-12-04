@@ -21,9 +21,7 @@ func SpawnDetached(exe string) Spawn {
 			return 0, err
 		}
 		pid := cmd.Process.Pid
-		if err := cmd.Process.Release(); err != nil {
-			return 0, err
-		}
+		_ = cmd.Process.Release() // the worker runs; a release error is not a start error
 		return pid, nil
 	}
 }
