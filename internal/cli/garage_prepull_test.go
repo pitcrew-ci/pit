@@ -158,6 +158,7 @@ func TestGaragePrepullSpawnFailsStderr(t *testing.T) {
 
 func TestGaragePrepullWaitResults(t *testing.T) {
 	useFakePrepull(t, nil, nil)
+	t.Setenv("HOME", "/home/secret-user")
 	dir := filepath.Join(os.Getenv("PIT_DIR"), "prepull")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -166,7 +167,7 @@ func TestGaragePrepullWaitResults(t *testing.T) {
 		"1.images": "a:1\nb:2\n",
 		"1.pid":    "1\n",
 		"1.done":   "",
-		"1.status": "0\tok\t1.2\n1\tfail\tboom\n",
+		"1.status": "0\tok\t1.2\n1\tfail\topen /home/secret-user/x/config.json: boom\n",
 	}
 	for n, c := range files {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte(c), 0o640); err != nil {
@@ -177,7 +178,10 @@ func TestGaragePrepullWaitResults(t *testing.T) {
 	if err != nil || stdout != "" {
 		t.Fatalf("err = %v, stdout = %q", err, stdout)
 	}
-	for _, want := range []string{"pit garage: a:1 applied: pulled in 1.2 s", "pit garage: b:2 failed: boom; "} {
+	if strings.Contains(stderr, "secret-user") {
+		t.Errorf("stderr = %q holds a private path", stderr)
+	}
+	for _, want := range []string{"pit garage: a:1 applied: pulled in 1.2 s", "pit garage: b:2 failed: open config.json: boom; "} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want %q", stderr, want)
 		}

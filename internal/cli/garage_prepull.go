@@ -27,7 +27,8 @@ pit garage prepull IMAGE... starts the pulls in a separate process and
 returns at once. --compose FILE takes the images from a Compose file
 ("docker compose -f FILE config --images"). The job goes on, for example
 with the install step. A later "docker compose up" or "docker run" waits
-for the same layers and pulls nothing a second time.
+for the same layers. A bench run with the default Docker image store showed
+no second pull of a layer. The containerd image store is not measured.
 
 pit garage prepull --wait waits for the pulls and prints one result line
 for each image. It reports each call that it has not reported yet, also a
@@ -75,7 +76,7 @@ func newGaragePrepullCmd() *cobra.Command {
 					fmt.Fprintln(errOut, "pit garage: prepull skipped: no pull to report")
 				}
 				for _, r := range res {
-					fmt.Fprintf(errOut, "pit garage: %s %s: %s\n", r.Setting, r.Result, r.Reason)
+					fmt.Fprintf(errOut, "pit garage: %s %s: %s\n", r.Setting, r.Result, ci.Scrub(r.Reason, os.Getenv))
 				}
 				return nil
 			}

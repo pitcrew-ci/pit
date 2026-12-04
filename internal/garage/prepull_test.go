@@ -352,3 +352,20 @@ func TestPrepullWorkerStateError(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+func TestPrepullWorkerScrubsPaths(t *testing.T) {
+	t.Setenv("HOME", "/home/secret-user")
+	dir := t.TempDir()
+	f := &fakeDocker{reply: func([]string) (string, error) {
+		return "", errors.New("open /home/secret-user/.docker/config.json: denied")
+	}}
+	if err := PrepullWorker(context.Background(), f, dir, "1", []string{"a:1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"1.0.log", "1.status"} {
+		got := readFile(t, filepath.Join(dir, n))
+		if strings.Contains(got, "secret-user") || !strings.Contains(got, "config.json") {
+			t.Errorf("%s = %q", n, got)
+		}
+	}
+}

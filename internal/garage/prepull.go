@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
 // PrepullDirName is the folder of the state files in the results folder.
@@ -164,16 +166,16 @@ func PrepullWorker(ctx context.Context, r Runner, dir, id string, images []strin
 			start := time.Now()
 			out, perr := r.Docker(ctx, "pull", "-q", "--", im)
 			secs := time.Since(start).Seconds()
-			text := out
+			text := ci.Scrub(out, os.Getenv)
 			if perr != nil {
-				text += perr.Error() + "\n"
+				text += ci.Scrub(perr.Error(), os.Getenv) + "\n"
 			}
 			if e := os.WriteFile(filepath.Join(dir, id+"."+strconv.Itoa(i)+".log"), []byte(text), 0o640); e != nil {
 				note(e)
 			}
 			line := strconv.Itoa(i) + statusSep + statusOK + statusSep + strconv.FormatFloat(secs, 'f', 1, 64) + "\n"
 			if perr != nil {
-				line = strconv.Itoa(i) + statusSep + statusFail + statusSep + oneLine(perr.Error()) + "\n"
+				line = strconv.Itoa(i) + statusSep + statusFail + statusSep + oneLine(ci.Scrub(perr.Error(), os.Getenv)) + "\n"
 			}
 			if _, e := status.WriteString(line); e != nil {
 				note(e)
