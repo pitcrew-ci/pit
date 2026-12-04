@@ -88,6 +88,7 @@ func runTelemetry(cmd *cobra.Command, c ci.Context, version string, diskTest, ne
 		return err
 	}
 	findings := telemetry.Doctor(m)
+	findings = append(findings, telemetry.DoctorHost(ctx, m, telemetry.OSHost())...)
 	if len(findings) > 0 {
 		err := otlpout.Append(file, otlpout.Batch{
 			Resource: batch.Resource, Scope: "pit.telemetry", Logs: telemetry.FindingLogs(findings),
