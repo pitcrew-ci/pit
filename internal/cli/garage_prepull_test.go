@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -114,5 +115,81 @@ func TestGaragePrepullWorkerHidden(t *testing.T) {
 	}
 	if strings.Contains(out, "prepull-worker") || !strings.Contains(out, "prepull") {
 		t.Fatalf("out = %s", out)
+	}
+}
+
+// runSplit runs the root command and returns stdout and stderr apart.
+func runSplit(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	root := NewRoot("test")
+	var o, e bytes.Buffer
+	root.SetOut(&o)
+	root.SetErr(&e)
+	root.SetArgs(args)
+	err = root.Execute()
+	return o.String(), e.String(), err
+}
+
+func TestGaragePrepullLinesGoToStderr(t *testing.T) {
+	useFakePrepull(t, nil, nil)
+	stdout, stderr, err := runSplit(t, "garage", "prepull", "a:1")
+	if err != nil || stdout != "" || !strings.Contains(stderr, "prepull applied: started the pull of 1 images") {
+		t.Fatalf("err = %v, stdout = %q, stderr = %q", err, stdout, stderr)
+	}
+}
+
+func TestGaragePrepullWaitNothingStderr(t *testing.T) {
+	useFakePrepull(t, nil, nil)
+	stdout, stderr, err := runSplit(t, "garage", "prepull", "--wait")
+	if err != nil || stdout != "" || !strings.Contains(stderr, "prepull skipped: no pull was started") {
+		t.Fatalf("err = %v, stdout = %q, stderr = %q", err, stdout, stderr)
+	}
+}
+
+func TestGaragePrepullSpawnFailsStderr(t *testing.T) {
+	useFakePrepull(t, nil, garage.ErrPrepullUnsupported)
+	stdout, stderr, err := runSplit(t, "garage", "prepull", "a:1")
+	if err != nil || stdout != "" || !strings.Contains(stderr, "prepull skipped: ") {
+		t.Fatalf("err = %v, stdout = %q, stderr = %q", err, stdout, stderr)
+	}
+}
+
+func TestGaragePrepullWaitResults(t *testing.T) {
+	useFakePrepull(t, nil, nil)
+	dir := filepath.Join(os.Getenv("PIT_DIR"), "prepull")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"1.images": "a:1\nb:2\n",
+		"1.pid":    "1\n",
+		"1.done":   "",
+		"1.status": "0\tok\t1.2\n1\tfail\tboom\n",
+	}
+	for n, c := range files {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(c), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout, stderr, err := runSplit(t, "garage", "prepull", "--wait", "--timeout", "1s")
+	if err != nil || stdout != "" {
+		t.Fatalf("err = %v, stdout = %q", err, stdout)
+	}
+	for _, want := range []string{"pit garage: a:1 applied: pulled in 1.2 s", "pit garage: b:2 failed: boom; "} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want %q", stderr, want)
+		}
+	}
+}
+
+func TestGaragePrepullComposeSkip(t *testing.T) {
+	call := useFakePrepull(t, nil, nil)
+	t.Setenv("PATH", t.TempDir()) // no docker: ComposeImages fails
+	stdout, stderr, err := runSplit(t, "garage", "prepull", "--compose", "f.yml")
+	if err != nil || stdout != "" || call.n != 0 {
+		t.Fatalf("err = %v, stdout = %q, spawns = %d", err, stdout, call.n)
+	}
+	if !strings.Contains(stderr, "pit garage: prepull skipped: cannot read the images of f.yml: ") {
+		t.Fatalf("stderr = %q", stderr)
 	}
 }

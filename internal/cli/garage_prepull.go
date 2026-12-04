@@ -51,7 +51,7 @@ func newGaragePrepullCmd() *cobra.Command {
 		Short: "Pull container images in the background.",
 		Long:  prepullLong,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out := cmd.OutOrStdout()
+			errOut := cmd.ErrOrStderr()
 			switch {
 			case wait && (len(args) > 0 || compose != ""):
 				return usageErr(errors.New("--wait takes no image and no --compose"))
@@ -66,10 +66,10 @@ func newGaragePrepullCmd() *cobra.Command {
 			if wait {
 				res := garage.PrepullWait(dir, timeout, garage.PidAlive, time.Sleep)
 				if len(res) == 0 {
-					fmt.Fprintln(out, "pit garage: prepull skipped: no pull was started")
+					fmt.Fprintln(errOut, "pit garage: prepull skipped: no pull was started")
 				}
 				for _, r := range res {
-					fmt.Fprintf(out, "pit garage: %s %s: %s\n", r.Setting, r.Result, r.Reason)
+					fmt.Fprintf(errOut, "pit garage: %s %s: %s\n", r.Setting, r.Result, r.Reason)
 				}
 				return nil
 			}
@@ -84,7 +84,7 @@ func newGaragePrepullCmd() *cobra.Command {
 					err = errors.New("the file has no image")
 				}
 				if err != nil {
-					fmt.Fprintf(out, "pit garage: prepull skipped: cannot read the images of %s: %s\n", compose, err)
+					fmt.Fprintf(errOut, "pit garage: prepull skipped: cannot read the images of %s: %s\n", compose, err)
 					return nil
 				}
 			}
@@ -94,10 +94,10 @@ func newGaragePrepullCmd() *cobra.Command {
 				_, n, err = garage.PrepullStart(dir, images, time.Now(), garage.PidAlive, spawnFor(exe))
 			}
 			if err != nil {
-				fmt.Fprintf(out, "pit garage: prepull skipped: %s\n", err)
+				fmt.Fprintf(errOut, "pit garage: prepull skipped: %s\n", err)
 				return nil
 			}
-			fmt.Fprintf(out, "pit garage: prepull applied: started the pull of %d images\n", n)
+			fmt.Fprintf(errOut, "pit garage: prepull applied: started the pull of %d images\n", n)
 			return nil
 		},
 	}
