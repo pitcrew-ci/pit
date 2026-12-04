@@ -53,7 +53,7 @@ var serviceSpecs = map[string]serviceSpec{
 		Env: map[string]string{"MARIADB_ALLOW_EMPTY_ROOT_PASSWORD": "1"}, Apply: true},
 	"redis":   {Port: 6379, Health: "redis-cli ping", Apply: true},
 	"valkey":  {Port: 6379, Health: "valkey-cli ping", Apply: true},
-	"mongodb": {Port: 27017, Health: "mongosh --quiet --eval db.hello().ok"},
+	"mongodb": {Port: 27017, Health: "mongosh --quiet --eval 'db.hello().ok'"},
 	"elasticsearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",
 		Env: map[string]string{"xpack.security.enabled": "false"}},
 	"opensearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",

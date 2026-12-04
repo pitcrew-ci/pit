@@ -230,3 +230,31 @@ func TestServicesCommandKey(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// The health command runs in a shell, so the brackets of the mongosh
+// expression must be in quotes.
+func TestServicesMongoHealthQuoted(t *testing.T) {
+	p, err := Get("mongodb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Services(p, ServicesOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `--health-cmd "mongosh --quiet --eval 'db.hello().ok'"`) {
+		t.Fatalf("mongodb health command is not quoted:\n%s", out)
+	}
+}
+
+// OpenSearch 2.19 stops at start when it gets the Elasticsearch setting
+// ingest.geoip.downloader.enabled.
+func TestOpensearchNoGeoipSetting(t *testing.T) {
+	p, err := Get("opensearch", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.Env["ingest.geoip.downloader.enabled"]; ok {
+		t.Fatal("opensearch preset must not set ingest.geoip.downloader.enabled")
+	}
+}
