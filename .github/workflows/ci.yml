@@ -1,59 +1,173 @@
 name: ci
 
-on:
-  push:
-    branches: [main]
-  # pit-ignore: PIT009
-  pull_request:
-  workflow_dispatch:
+# A/B scaffold for the dogfood experiment D1. This file lives on the branch
+# ab/d1 only. It never goes to main.
+#
+# Arms of the job "test" (Linux only):
+#   today    the test job of main: setup-go with its own cache.
+#   keep     a kept Go cache (GOCACHE and GOMODCACHE) from a warm job on the
+#            base commit, without stable file times.
+#   stable   the same kept cache, with pit undercut stable-mtime (blob) in
+#            the warm job and in the test job.
+#   seccomp  today, plus pit undercut --seccomp file and
+#            go test -exec "pit undercut exec --seccomp --".
+# Arms of the job "pg": today, start (health start interval added).
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per arm and runner label
+        default: "6"
+      what:
+        description: "Jobs to run: all, test or pg"
+        default: all
 
 permissions:
   contents: read
 
+env:
+  # The base commit (main before the one-line change). The warm jobs build
+  # the kept cache from it, as a push to main does.
+  BASE_SHA: 0ccd71da832c9adae8402edc2c5a4e8863712752
+
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      test: ${{ steps.p.outputs.test }}
+      pg: ${{ steps.p.outputs.pg }}
+    steps:
+      - id: p
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, os
+          n = int(os.environ["ROUNDS"])
+          test, pg = [], []
+          for r in range(1, n + 1):
+              arms = ["today", "keep", "stable", "seccomp"]
+              if r % 2 == 0:
+                  arms.reverse()
+              for os_ in ["ubuntu-24.04", "ubuntu-24.04-arm"]:
+                  for a in arms:
+                      test.append({"arm": a, "os": os_, "round": r})
+              for a in (["today", "start"] if r % 2 else ["start", "today"]):
+                  pg.append({"arm": a, "round": r})
+          print("test=" + json.dumps({"include": test}))
+          print("pg=" + json.dumps({"include": pg}))
+          EOF
+
+  warm:
+    if: inputs.what == 'all' || inputs.what == 'test'
+    strategy:
+      matrix:
+        arm: [keep, stable]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.BASE_SHA }}
+      - if: matrix.arm == 'stable'
+        uses: pitcrew-ci/action@634959f3d55fd6f37d23d62039d78954a5873cfe # v0.4.2
+        with:
+          stable-mtime: blob
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Fill the cache as the test job of main does
+        run: |
+          go test ./...
+          go vet ./...
+          go run ./cmd/pit stewards lint . --public true --fail-on warning --no-record
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ab-d1-${{ matrix.arm }}-${{ matrix.os }}-${{ github.run_id }}
+
   test:
+    needs: [plan, warm]
+    if: inputs.what == 'all' || inputs.what == 'test'
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        # A pull request runs the Linux jobs only. The macOS runners wait long
-        # for a free machine. The job macos-e2e covers one macOS runner.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]') }}
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.test) }}
+    name: test ${{ matrix.arm }} ${{ matrix.os }} r${{ matrix.round }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: PitCrew (stable)
+        if: matrix.arm == 'stable'
+        uses: pitcrew-ci/action@634959f3d55fd6f37d23d62039d78954a5873cfe # v0.4.2
+        with:
+          stable-mtime: blob
+      - name: PitCrew (seccomp)
+        id: pit
+        if: matrix.arm == 'seccomp'
+        uses: pitcrew-ci/action@634959f3d55fd6f37d23d62039d78954a5873cfe # v0.4.2
+        with:
+          undercut: fast
+          nosync: skip
+          seccomp: file
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          cache: ${{ matrix.arm == 'today' || matrix.arm == 'seccomp' }}
+      - name: Restore the kept cache
+        if: matrix.arm == 'keep' || matrix.arm == 'stable'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ab-d1-${{ matrix.arm }}-${{ matrix.os }}-${{ github.run_id }}
+          fail-on-cache-miss: true
       - name: Test
-        run: go test ./...
+        env:
+          ARM: ${{ matrix.arm }}
+          PIT: ${{ steps.pit.outputs.pit-path }}
+        run: |
+          set -euo pipefail
+          if [ "$ARM" = seccomp ]; then
+            go test -exec "$PIT undercut exec --seccomp --" ./... | tee "$RUNNER_TEMP/test.txt"
+          else
+            go test ./... | tee "$RUNNER_TEMP/test.txt"
+          fi
+          echo "AB-CACHED $(grep -c '(cached)' "$RUNNER_TEMP/test.txt" || true) of $(grep -cE '^(ok|FAIL)' "$RUNNER_TEMP/test.txt" || true)"
       - name: Vet
         run: go vet ./...
       - name: Lint the workflow files
         run: go run ./cmd/pit stewards lint . --public true --fail-on warning --no-record
       - name: Check the attribute registry
-        # The registry tools run in Docker.
-        if: runner.os == 'Linux'
         run: bash scripts/semconv.sh check
       - name: Generate and compare
-        if: runner.os == 'Linux'
         run: |
           bash scripts/semconv.sh generate
           git diff --exit-code -- internal/semconv docs/attributes.md
       - name: Check the pinned checksums
-        if: runner.os == 'Linux'
         run: |
           bash scripts/gen-sums.sh
           git diff --exit-code -- internal/fetch/sums.go
 
   pg:
-    # The integration test of pit garage pg-template, on a real PostgreSQL 18.
+    needs: plan
+    if: inputs.what == 'all' || inputs.what == 'pg'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.plan.outputs.pg) }}
+    name: pg ${{ matrix.arm }} r${{ matrix.round }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -68,6 +182,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+          ${{ matrix.arm == 'start' && '--health-start-period 60s --health-start-interval 200ms' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -79,321 +194,3 @@ jobs:
         env:
           PIT_PG_TEST_DSN: postgres://postgres:pit@127.0.0.1:5432/postgres
         run: go test ./internal/pgtemplate/ -run Integration -count=1 -v
-
-  smoke-revert:
-    # A real-runner check of undercut and revert: hygiene masks, a tmpfs, then
-    # revert. It checks the unit state and the mount table after each step.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
-      - name: Undercut, check, revert, check
-        run: |
-          set -euo pipefail
-          pit="$RUNNER_TEMP/pit"
-          dir="$RUNNER_TEMP/smoke-tmpfs/"
-          pre="$RUNNER_TEMP/smoke-tmpfs-existing"
-          mkdir -p "$pre"
-          rm -rf "$dir"
-          # A folder below a parent that the runner user cannot write into.
-          rooted=/var/lib/pit-smoke/data
-          sudo rm -rf /var/lib/pit-smoke
-          sudo mkdir -p /var/lib/pit-smoke
-          list_masked() { systemctl list-unit-files --state=masked,masked-runtime --no-legend | awk '{print $1}' | sort; }
-          list_masked > "$RUNNER_TEMP/masked-before"
-          "$pit" undercut --nosync off --hygiene --tmpfs "${dir}:64m" --tmpfs "${pre}:16m" --tmpfs "${rooted}:16m"
-          echo "after undercut:"
-          findmnt -n -o SOURCE,TARGET -T "$dir" | tee /dev/stderr | grep -q '^pit-undercut'
-          # The runner user owns the tmpfs and can write into it.
-          for d in "$dir" "$pre" "$rooted"; do
-            test "$(stat -c %u "$d")" = "$(id -u)"
-            test "$(stat -c %a "$d")" = 1777
-            echo ok > "$d/probe"
-            test "$(cat "$d/probe")" = ok
-          done
-          masked=$(list_masked | comm -13 "$RUNNER_TEMP/masked-before" - | tr '\n' ' ')
-          echo "masked: $masked"
-          test -n "$masked"
-          "$pit" undercut --revert
-          echo "after revert:"
-          if findmnt -n -o SOURCE -T "$dir" | grep -q '^pit-undercut'; then echo "tmpfs still mounted"; exit 1; fi
-          # The mount point that pit made is gone. The one that existed stays and is writable.
-          test ! -e "$dir"
-          test -d "$pre"
-          # The folder that root made stays. pit never removes it with sudo.
-          test -d "$rooted"
-          sudo rmdir "$rooted" /var/lib/pit-smoke
-          echo ok > "$pre/after" || { echo "cannot write into $pre after revert"; exit 1; }
-          test ! -e "$pre/probe"
-          for u in $masked; do
-            st=$(systemctl is-enabled "$u" 2>/dev/null || true)
-            echo "$u: $st"
-            if [ "$st" = "masked-runtime" ] || [ "$st" = "masked" ]; then echo "$u still masked"; exit 1; fi
-          done
-          "$pit" undercut --revert
-          echo "second revert ok"
-
-  build-linux:
-    # Static pit binaries for the Alpine job.
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            arch: amd64
-          - os: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: CGO_ENABLED=0 go build -o pit ./cmd/pit
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pit-linux-${{ matrix.arch }}
-          path: pit
-
-  alpine-container:
-    # pit in a container job on Alpine (musl). The runner runs JavaScript
-    # actions in an Alpine container on x64 only. On arm64 the runner stops
-    # at the first "uses" step. The job alpine-docker covers arm64.
-    needs: build-linux
-    runs-on: ubuntu-24.04
-    container: alpine:3.22
-    steps:
-      - name: Install the tools
-        run: apk add --no-cache python3
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pit-linux-amd64
-          path: bin
-      - name: Show the runner variables
-        run: env | grep -E '^(RUNNER_ENVIRONMENT|GITHUB_ACTIONS)=' || true
-      - name: Check pit with the eval flow
-        run: |
-          chmod +x bin/pit
-          sh scripts/alpine-check.sh "$PWD/bin/pit"
-      # The GITHUB_ENV flow: pit writes LD_PRELOAD to GITHUB_ENV. The next
-      # step gets the variables.
-      - name: Undercut in count mode
-        env:
-          PIT_RUNNER_EPHEMERAL: "1"
-        run: bin/pit undercut --nosync count
-      - name: Call fsync
-        run: |
-          test -n "$LD_PRELOAD"
-          python3 -c "
-          import os
-          f = open('/tmp/env.dat', 'w')
-          for i in range(50):
-              f.write('x'); f.flush(); os.fsync(f.fileno())
-          "
-      - name: Check the count
-        run: |
-          env -u GITHUB_STEP_SUMMARY bin/pit summary | tee summary.md
-          grep -q '^| python3 | 50 |' summary.md
-
-  alpine-docker:
-    # pit in alpine:3.22 started with docker run on the host runner. This
-    # covers arm64, where a container job cannot run JavaScript actions.
-    needs: build-linux
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            arch: amd64
-          - os: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pit-linux-${{ matrix.arch }}
-          path: bin
-      - name: Check pit in alpine:3.22
-        run: |
-          chmod +x bin/pit
-          docker run --rm -v "$PWD:/w:ro" alpine:3.22 sh -c \
-            'apk add --no-cache python3 >/dev/null && sh /w/scripts/alpine-check.sh /w/bin/pit'
-
-  garage-e2e:
-    # Start each preset from each format that starts a container
-    # (docker-args with --health, compose, services, and conf with env), and
-    # wait until Docker reports healthy. See scripts/preset-e2e.sh.
-    needs: build-linux
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-        preset: [postgres, mysql, mariadb, redis, valkey, mongodb, elasticsearch, opensearch]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pit-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
-          path: bin
-      - name: Set the kernel limit for the search engines
-        run: sudo sysctl -w vm.max_map_count=262144
-      - name: Start the preset from each format and wait for healthy
-        env:
-          PRESET: ${{ matrix.preset }}
-        run: |
-          chmod +x bin/pit
-          docker version --format 'Docker {{.Server.Version}}, API {{.Server.APIVersion}}'
-          bash scripts/preset-e2e.sh "$PWD/bin/pit" "$PRESET"
-
-  seccomp-e2e:
-    # The no-sync seccomp filter: the profile file in an alpine and a debian
-    # container, pit undercut exec --seccomp in the modes no_new_privs and
-    # root, and go test -exec. See scripts/seccomp-e2e.sh.
-    needs: build-linux
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pit-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
-          path: bin
-      - name: Check the seccomp profile and the exec filter
-        run: |
-          chmod +x bin/pit
-          docker version --format 'Docker {{.Server.Version}}'
-          bash scripts/seccomp-e2e.sh "$PWD/bin/pit"
-
-  build:
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build ./...
-
-  macos-e2e:
-    # pit undercut, exec, telemetry and summary on real macOS runners. The
-    # script also prints raw command texts for the parser fixtures.
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request runs macos-26 only (the newest OS). Other events run all three.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-26"]' || '["macos-15","macos-26","macos-15-intel"]') }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
-      - name: End-to-end checks
-        run: bash scripts/macos-e2e.sh "$RUNNER_TEMP/pit"
-
-  macos-garage:
-    # The brew format of pit garage preset starts each service. A pull
-    # request skips this job. Push, tag and manual runs start it.
-    if: github.event_name != 'pull_request'
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [postgres, mysql, mariadb, redis, valkey]
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
-      - name: Start the service
-        env:
-          PRESET: ${{ matrix.preset }}
-          PIT_GARAGE_DATA: ${{ runner.temp }}/data
-        run: |
-          "$RUNNER_TEMP/pit" garage preset "$PRESET" --format brew > "$RUNNER_TEMP/svc.sh"
-          cat "$RUNNER_TEMP/svc.sh"
-          bash "$RUNNER_TEMP/svc.sh"
-      - name: Check the service
-        env:
-          PRESET: ${{ matrix.preset }}
-          PIT_GARAGE_DATA: ${{ runner.temp }}/data
-        run: |
-          set -euo pipefail
-          case "$PRESET" in
-          postgres) "$(brew --prefix postgresql@17)/bin/psql" -h /tmp -d postgres -c 'select 1' ;;
-          mysql) "$(brew --prefix mysql)/bin/mysqladmin" --socket="$PIT_GARAGE_DATA.sock" -uroot ping ;;
-          mariadb) "$(brew --prefix mariadb)/bin/mariadb-admin" --socket="$PIT_GARAGE_DATA.sock" -uroot ping ;;
-          redis) test "$("$(brew --prefix redis)/bin/redis-cli" ping)" = PONG ;;
-          valkey) test "$("$(brew --prefix valkey)/bin/valkey-cli" ping)" = PONG ;;
-          esac
-
-  v040-e2e:
-    # A real-runner check of stable-mtime and prepull. The prepull starts in
-    # one step and the wait runs in a later step: the pull process must stay
-    # alive after the step that started it ends.
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
-      - name: Check stable-mtime
-        run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" stable-mtime
-      - name: Start the prepull
-        run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" prepull-start
-      - name: Check the prepull in a later step
-        run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" prepull-wait

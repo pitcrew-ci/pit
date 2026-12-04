@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// A/B scaffold: a one-line change, as in a small pull request.
 package sectors
 
 // Series keeps at most Max samples. When it is full, it drops every second
