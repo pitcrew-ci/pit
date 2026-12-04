@@ -261,6 +261,34 @@ jobs:
           docker version --format 'Docker {{.Server.Version}}, API {{.Server.APIVersion}}'
           bash scripts/preset-e2e.sh "$PWD/bin/pit" "$PRESET"
 
+  seccomp-e2e:
+    # The no-sync seccomp filter: the profile file in an alpine and a debian
+    # container, pit undercut exec --seccomp in the modes no_new_privs and
+    # root, and go test -exec. See scripts/seccomp-e2e.sh.
+    needs: build-linux
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+          path: bin
+      - name: Check the seccomp profile and the exec filter
+        run: |
+          chmod +x bin/pit
+          docker version --format 'Docker {{.Server.Version}}'
+          bash scripts/seccomp-e2e.sh "$PWD/bin/pit"
+
   build:
     timeout-minutes: 15
     strategy:
