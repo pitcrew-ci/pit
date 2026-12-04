@@ -133,6 +133,19 @@ jobs:
         run: bin/pit undercut --revert
       - name: Telemetry
         run: bin/pit telemetry --strict
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: src
+      - name: Check stable-mtime and prepull
+        run: |
+          set -euo pipefail
+          # Releases before 0.4.0 do not have the two commands.
+          if [ "$(printf '%s\n' 0.4.0 "$VERSION" | sort -V | head -n 1)" != 0.4.0 ]; then
+            echo "pit $VERSION is older than 0.4.0: skip scripts/v040-e2e.sh"
+            exit 0
+          fi
+          bash src/scripts/v040-e2e.sh "$PWD/bin/pit" "$PWD/src"
 
   alpine:
     # A container job on Alpine (musl). The runner runs JavaScript actions in
