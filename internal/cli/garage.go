@@ -78,6 +78,8 @@ func newGarageCmd(version string) *cobra.Command {
 	g.AddCommand(p)
 	g.AddCommand(newGarageApplyCmd(version))
 	g.AddCommand(newPgTemplateCmd(version))
+	g.AddCommand(newGaragePrepullCmd())
+	g.AddCommand(newGaragePrepullWorkerCmd())
 	return g
 }
 

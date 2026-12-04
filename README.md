@@ -176,6 +176,49 @@ they are not set. Then pit replaces itself with the program.
 Exit codes: the exit code of the program, 127 when the program is not found,
 126 when pit cannot start it, 2 when there is no command.
 
+#### pit undercut stable-mtime
+
+Sets a stable modification time on each file of a checkout. `go test` then
+uses its cache after a new checkout.
+
+```sh
+pit undercut stable-mtime            # the folder GITHUB_WORKSPACE, mode blob
+pit undercut stable-mtime --time fixed ./src
+```
+
+`go test` records the size and the modification time of each file that a
+test opens. A new checkout gives each file a new time, so `go test` runs the
+packages again. Run this command after the checkout and before `go test`.
+The job must also restore the Go build cache (`GOCACHE`).
+
+- `--time blob` (default). Each file that git tracks gets 2000-01-01 plus a
+  number of seconds from its git blob id. A file with new content gets a new
+  time. A file that git does not track keeps its time. pit reads the ids
+  with one `git ls-files -s -z` call. It reads no file content. The time
+  comes from the committed content, so run the command directly after the
+  checkout, before a step changes tracked files.
+- `--time fixed`. Each file gets 2000-01-01. `go test` can report an old
+  result when a test data file changes and keeps its size. pit prints a
+  warning line in this mode.
+- Each folder gets 2000-01-01. pit does not go into a `.git` folder.
+- `DIR` is `GITHUB_WORKSPACE` by default, and the current folder when that
+  variable is empty.
+- When `DIR` is empty, or when git cannot read the index in the mode `blob`,
+  pit prints a skip line and exits with 0. `--strict` makes that exit 1.
+- The command makes no host change and needs no root. It works on a
+  persistent runner. There is no revert: a new checkout gives new times.
+
+Measured with a warm `GOCACHE` and a new checkout on `ubuntu-24.04`:
+`go test ./...` of cli/cli took 87 % less time, and of gotify/server 61 %
+less. The command took 35 to 45 ms. `git status` showed no change after it.
+The gain depends on the project. A project with no test that reads a file
+gets no gain.
+
+Limits: a tool that compares file times (`make`, for example) sees the new
+times. Files in a git submodule keep their times in the mode `blob`. The
+command is not measured on macOS and on Windows. On Windows, pit does not
+change a link.
+
 #### Persistent runners
 
 Host changes stay after the job: on Linux the `--tmpfs` mounts and the `--hygiene` stop and mask of units, on macOS the RAM disks and the Spotlight setting. On a runner that lives after the job, they change all later jobs.
@@ -226,6 +269,7 @@ pit garage list
 pit garage preset postgres --version 17 --format docker-args
 pit garage preset postgres --version 17 --format services
 pit garage apply postgres
+pit garage prepull postgres:17 redis:8
 ```
 
 Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`,
@@ -319,6 +363,49 @@ pit garage pg-template helper jest
 ```
 
 The connection comes from `--dsn`, then `DATABASE_URL`, then the libpq variables. `pit` connects over TCP or a Unix socket and never runs `docker exec`. `--strategy auto` reads `SHOW fsync` and picks `legacy` before PostgreSQL 15, `file_copy` when fsync is off, and `wal_log` when fsync is on. `clone` (PostgreSQL 18) only with `--strategy clone`: it was not faster than `file_copy` in our measurement. The server refuses a strategy: `pit` retries one time without the clause and logs a warning. The `url` and `env` outputs hold the password: keep them out of the job log. The measured times are in the docs page. Helper files: `jest`, `pytest`, `go`.
+
+### pit garage prepull
+
+Pulls container images in the background, before the step that starts them.
+
+```sh
+pit garage prepull postgres:17 redis:8    # returns at once
+pit garage prepull --compose compose.yaml # the images of a Compose file
+npm ci                                    # the pulls run during this step
+docker compose up -d --wait               # waits for the same layers
+pit garage prepull --wait                 # optional: one result line for each image
+```
+
+- The command starts a separate process and returns at once. The job goes on.
+- A later `docker compose up` or `docker run` waits for the layers of a
+  running pull. Bench run 47377255656 measured the same network bytes for
+  `up` alone and for `up` during a running pull: 194 MB for the postgres and
+  redis stack, 940 MB for the mysql and elasticsearch stack. This
+  holds for the default Docker image store only. The containerd image store
+  is not measured.
+- A failed pull does not fail the job. The later start pulls the image again
+  and reports the error. `pit garage prepull --wait` prints the result of
+  each image of each call that it has not reported yet, also of a call that
+  is finished. The log of each pull is in the folder `prepull` of the results
+  folder. No later call deletes a log.
+- `docker compose config --images` also lists the image name of a service
+  with `build:`. The pull of that name can fail, and `--wait` then prints a
+  `failed` line.
+- When a Compose file cannot be read, pit prints a skip line and exits
+  with 0.
+- When there is no `docker` program, the command exits with 1, as
+  `pit garage apply` does.
+
+Use it for a job that starts containers in a step: `docker compose up`,
+`docker run`, or a test library that starts containers. A `services:` entry
+gets no gain, because the runner pulls those images before the first step.
+
+Measured on `ubuntu-24.04` with two stacks (postgres with redis, and mysql
+with elasticsearch): the total time of the install step plus
+`docker compose up --wait` fell by 24 % and by 13 %. The pull uses CPU and
+network during the install step, so that step alone can be slower (12 % in
+one experiment). The pull counts against the rate limit of the registry, as
+each pull does. The command does not work on Windows.
 
 ### pit summary
 
@@ -472,6 +559,11 @@ a failure with `--strict` or a failure of `export`, 2 for a usage error.
 - Fork guard. For a pull request from a fork, `fast` becomes `durable`,
   and pit writes a WARN log record. Use `--allow-fork` to change this.
 - CI only. Never use the settings of `pit garage` or `pit undercut` in production.
+- `pit undercut stable-mtime --time fixed` can make `go test` report an old
+  result when a test data file changes and keeps its size. The default mode
+  `blob` does not have this risk for files that git tracks, if you run it
+  directly after the checkout, before a step changes tracked files. The time
+  comes from the committed content.
 - Downloads are pinned by tag and checked against `SHA256SUMS`. If a sum
   does not match, pit deletes the file, never loads it, and writes an ERROR log record.
 - pit never writes `/etc/ld.so.preload`. It never records secrets, host

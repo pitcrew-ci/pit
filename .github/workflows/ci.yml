@@ -337,3 +337,29 @@ jobs:
           redis) test "$("$(brew --prefix redis)/bin/redis-cli" ping)" = PONG ;;
           valkey) test "$("$(brew --prefix valkey)/bin/valkey-cli" ping)" = PONG ;;
           esac
+
+  v040-e2e:
+    # A real-runner check of stable-mtime and prepull. The prepull starts in
+    # one step and the wait runs in a later step: the pull process must stay
+    # alive after the step that started it ends.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
+      - name: Check stable-mtime
+        run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" stable-mtime
+      - name: Start the prepull
+        run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" prepull-start
+      - name: Check the prepull in a later step
+        run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" prepull-wait
