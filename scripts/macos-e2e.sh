@@ -137,6 +137,13 @@ if mdutil -s / 2>&1 | grep -q 'Indexing enabled'; then
 else
 	ok "Spotlight indexing is off on /"
 fi
+if mdutil -s -a 2>&1 | grep -q '^/System/Volumes/Preboot:'; then
+	if mdutil -s /System/Volumes/Preboot 2>&1 | grep -q 'Indexing enabled'; then
+		ok "hygiene leaves Spotlight indexing on /System/Volumes/Preboot"
+	else
+		bad "hygiene leaves Spotlight indexing on /System/Volumes/Preboot" "$(mdutil -s /System/Volumes/Preboot 2>&1)"
+	fi
+fi
 
 # 4. No DYLD_ text in the env file.
 if grep -q 'DYLD_' "$envfile"; then

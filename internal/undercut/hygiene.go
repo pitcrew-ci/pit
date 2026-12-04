@@ -84,25 +84,43 @@ func spotlightStates(text string) map[string]bool {
 	return out
 }
 
-// applyHygieneMacOS stops Spotlight indexing on each volume where it is on.
-// pit records each volume in the revert manifest before the change, so that
-// revert starts indexing again only on these volumes.
+// spotlightVolumes are the volumes where hygiene stops Spotlight indexing.
+// They hold the files of the job. Other volumes, for example
+// /System/Volumes/Preboot, hold no project files, so indexing them costs
+// nothing in a job. On macos-26, mdutil -i on for Preboot can exit with an
+// error after it stops indexing there.
+var spotlightVolumes = map[string]bool{"/": true, "/System/Volumes/Data": true}
+
+// applyHygieneMacOS stops Spotlight indexing on / and /System/Volumes/Data
+// where it is on. pit records each volume in the revert manifest before the
+// change, so that revert starts indexing again only on these volumes. The
+// reason names the other volumes with indexing on, which pit leaves as they
+// are.
 func applyHygieneMacOS(ctx context.Context, x Exec, manifest string) Result {
 	out, err := x.Output(ctx, "mdutil", "-s", "-a")
 	if err != nil {
 		return Result{"hygiene", "skipped", "cannot read the Spotlight state"}
 	}
 	states := spotlightStates(string(out))
-	var on []string
+	var on, left []string
 	for vol, enabled := range states {
-		if enabled {
+		switch {
+		case !enabled:
+		case spotlightVolumes[vol]:
 			on = append(on, vol)
+		default:
+			left = append(left, vol)
 		}
 	}
-	if len(on) == 0 {
-		return Result{"hygiene", "applied", "Spotlight indexing is off"}
-	}
 	sort.Strings(on)
+	sort.Strings(left)
+	note := ""
+	if len(left) > 0 {
+		note = "; left indexing on for " + strings.Join(left, ", ") + " (no project files)"
+	}
+	if len(on) == 0 {
+		return Result{"hygiene", "applied", "Spotlight indexing is off on / and /System/Volumes/Data" + note}
+	}
 	if err := x.Run(ctx, "sudo", "-n", "true"); err != nil {
 		return Result{"hygiene", "skipped", "no root access: sudo -n failed"}
 	}
@@ -119,5 +137,5 @@ func applyHygieneMacOS(ctx context.Context, x Exec, manifest string) Result {
 		}
 		done = append(done, vol)
 	}
-	return Result{"hygiene", "applied", "stopped Spotlight indexing on " + strings.Join(done, ", ")}
+	return Result{"hygiene", "applied", "stopped Spotlight indexing on " + strings.Join(done, ", ") + note}
 }
