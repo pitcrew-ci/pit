@@ -612,3 +612,17 @@ Docker, publish images, or talk to the cache service.
 8. The tags `x3c-*` in the bench cache registry are still there. The
    token on the build host cannot delete them. This is not a part of
    this design, but K10 must not add more tags.
+
+## Coordinator rulings (2026-12-04)
+
+These rulings answer the open questions. The operator can change them.
+
+1. npm quiet variables are opt-in for v0.4.0. A later version can make them the default after K5.
+2. PitCrew does not publish preinit images. `pit garage preinit` builds the image in the user's own job or registry. K7 decides if the feature ships at all.
+3. If the runner image has no `igzip`, pit installs `isal` with apt. K2 measures the net gain with the install time included. If the net gain is 0 or less, the feature does not ship.
+4. pytest-xdist stays in the docs only. There is no `pytest-serial` lint rule.
+5. `cache-mounts` ships as a docs recipe now. A pit command waits for a later cache design.
+6. v0.4.0 contains each feature whose bench check passes. A feature with a failed check waits for a later version.
+7. The X3 results are merged on bench main (bench#5, #6, #7).
+8. Registry clean-up of `x3c-*` tags is an operator item.
+9. The credit text for the cache-mount method waits for operator approval. The docs recipe does not ship before that.
