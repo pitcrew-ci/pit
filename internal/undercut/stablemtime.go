@@ -97,6 +97,10 @@ func StableMtime(ctx context.Context, dir, mode string, ls LsFiles) (st MtimeSta
 	if mode != "blob" && mode != "fixed" {
 		return st, fmt.Errorf("unknown mode %q: use blob or fixed", mode)
 	}
+	// WalkDir does not go into a link. Resolve a link to the folder first.
+	if real, lerr := filepath.EvalSymlinks(dir); lerr == nil {
+		dir = real
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

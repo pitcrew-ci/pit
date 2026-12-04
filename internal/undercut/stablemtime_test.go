@@ -324,3 +324,22 @@ func TestGitLsFilesRealRepo(t *testing.T) {
 		t.Errorf("sub folder: stats = %+v", st)
 	}
 }
+
+func TestStableMtimeDirIsLink(t *testing.T) {
+	dir := standardTree(t)
+	lnk := filepath.Join(t.TempDir(), "lnk")
+	if err := os.Symlink(dir, lnk); err != nil {
+		t.Skip("symlink not supported:", err)
+	}
+	ls := fakeLs(rec("0000010aaa", "go.mod"), rec("0000020aaa", "pkg/data.txt"))
+	st, err := StableMtime(context.Background(), lnk, "blob", ls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Files != 2 {
+		t.Errorf("stats = %+v, want 2 files", st)
+	}
+	if got := mtime(t, filepath.Join(dir, "go.mod")); got != StableMtimeBase+0x10 {
+		t.Errorf("mtime(go.mod) = %d", got)
+	}
+}
