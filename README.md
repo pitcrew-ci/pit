@@ -33,7 +33,29 @@ On macOS, pit makes these changes:
 - `pit garage preset NAME --format brew` starts a database with Homebrew,
   with the CI settings in its config file.
 
-See <https://pitcrew-ci.dev> for the limits.
+### Limits on macOS
+
+1. No job-wide mode. pit does not set `DYLD_INSERT_LIBRARIES` for the job.
+   Only a program that you start with `pit undercut exec` gets the library.
+2. System programs and `arm64e` programs do not get the library. macOS
+   removes the `DYLD_` variables for the programs in `/usr`, `/bin`, `/sbin`
+   and `/System`, and for a script with such an interpreter. The library has
+   no `arm64e` part.
+3. The hardened runtime. A program with the hardened runtime gets the library
+   only when its entitlements have both
+   `com.apple.security.cs.allow-dyld-environment-variables` and
+   `com.apple.security.cs.disable-library-validation`. Else pit starts the
+   program without the library. An example is the Go toolchain of
+   `actions/setup-go`.
+4. Launchers. A launcher, for example the Homebrew `python3`, starts the real
+   program. The real program gets the library only with `--inherit`.
+   `--inherit` keeps the library for one more program only.
+5. The library leaves the children. The library removes itself when it loads,
+   so the programs that the program starts do not get it. A forked child
+   keeps it.
+
+The speed gain on macOS is not measured yet. The benchmark workflow
+(`macos-bench.yml`) can run only after the merge to the default branch.
 
 ## Commands
 
@@ -74,9 +96,12 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
   On macOS, pit makes a RAM disk with `hdiutil`, makes an HFS+ file system on it
   and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
-  larger than 50 % of the memory. When DIR is already a RAM disk of pit, pit
-  makes no second one. When DIR is another mount point, pit refuses it. The
-  result shows the device, for example `/dev/disk4`. `pit undercut --revert`
+  larger than 50 % of the memory. When DIR is already a RAM disk that pit
+  made, pit makes no second one. The revert manifest must record the device,
+  and the device must have the recorded size and the volume name `pitcrew`.
+  A call with another size keeps the old size and says so. When DIR is
+  another mount point, also a RAM disk that pit did not make, pit refuses it.
+  The result shows the device, for example `/dev/disk4`. `pit undercut --revert`
   removes the RAM disk. To remove it by hand, run `sudo umount DIR`, then
   `hdiutil detach DEVICE`.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
@@ -88,7 +113,8 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
   On macOS, the inject check warns when pit does not insert the library into
   the program: a system program, a script with a system interpreter, an
-  `arm64e` program, or a program with the hardened runtime. It also warns for
+  `arm64e` program, or a program with the hardened runtime that does not have
+  the two entitlements (see "Limits on macOS"). It also warns for
   a launcher. The check reads files and runs `codesign -d`. It does not start
   the program. Default on macOS: `postgres`, `mysqld`, `redis-server`,
   `python3`, `node` and `go`.
@@ -115,7 +141,8 @@ they are not set. Then pit replaces itself with the program.
   a fork), pit starts the program without the library.
 - On macOS, pit runs the inject check first. pit does not insert the library
   into a system program, a script with a system interpreter, an `arm64e`
-  program or a program with the hardened runtime. The library removes itself
+  program or a program with the hardened runtime that does not have the two
+  entitlements. The library removes itself
   when it loads, so the programs that the program starts do not get it. A
   forked child keeps it.
 - `--inherit` (macOS) sets `NOSYNC_INHERIT=1`: the library stays for one more
@@ -127,7 +154,7 @@ Exit codes: the exit code of the program, 127 when the program is not found,
 
 #### Persistent runners
 
-Host changes (`--tmpfs` mounts, `--hygiene` stop and mask of units) stay after the job. On a runner that lives after the job, they change all later jobs.
+Host changes stay after the job: on Linux the `--tmpfs` mounts and the `--hygiene` stop and mask of units, on macOS the RAM disks and the Spotlight setting. On a runner that lives after the job, they change all later jobs.
 pit treats a runner as persistent when it is not in GitHub Actions, or when `RUNNER_ENVIRONMENT` is not `github-hosted`. When the variable is unset, pit also treats the runner as persistent.
 
 On a persistent runner and without `--allow-persistent`:
@@ -135,12 +162,12 @@ On a persistent runner and without `--allow-persistent`:
 - pit skips `--tmpfs` and `--hygiene` and records a skipped action with the reason.
 - pit uses the `--nosync` mode `count` in place of `skip`. A crash with skip mode can leave a bad local cache. The nosync library changes only the environment of the job, so it stays on.
 
-pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it.
+pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it. On macOS, the Spotlight setting stays after a reboot. A RAM disk does not, but its manifest entry stays until `pit undercut --revert` drops it.
 
 Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. On macOS, revert unmounts and detaches the RAM disks, and starts Spotlight indexing again on the volumes where pit stopped it. It does not combine with other options. Revert undoes only what pit can have made:
 
 - A unit must be in the list of `--hygiene`.
-- A macOS RAM disk must be a device of a `ram://` image in `hdiutil info`. It must be mounted on the recorded directory, or not mounted.
+- A macOS RAM disk must be a device of a `ram://` image in `hdiutil info`, with the recorded size, no partitions and the volume name `pitcrew`. It must be mounted on the recorded directory, or not mounted.
 - A macOS Spotlight volume must be in the output of `mdutil -s -a` with indexing off.
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
