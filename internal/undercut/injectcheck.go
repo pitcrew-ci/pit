@@ -46,6 +46,11 @@ var hostArch = runtime.GOARCH
 // DYLD_ variables.
 const allowDyldEnv = "com.apple.security.cs.allow-dyld-environment-variables"
 
+// disableLibVal is the entitlement that lets a hardened program load a
+// library that another team signed. The library of pit is ad-hoc signed,
+// so a hardened program needs this entitlement too.
+const disableLibVal = "com.apple.security.cs.disable-library-validation"
+
 // IsLauncher reports whether the resolved path is a Python framework
 // launcher, for example the python3 of Homebrew. A launcher starts the real
 // program with exec, so the real program does not get the library.
@@ -87,12 +92,17 @@ func ScriptInterpreter(head []byte) (string, bool) {
 }
 
 // ParseCodesign returns VerdictHardened when the code signature details
-// (codesign -d --verbose=4) show the flag runtime, and the entitlements
-// (codesign -d --entitlements - --xml) do not allow the DYLD_ variables.
-// Else it returns VerdictOK.
+// (codesign -d --verbose=4) show the flag runtime on the CodeDirectory line,
+// and the entitlements (codesign -d --entitlements - --xml) do not have both
+// allow-dyld-environment-variables and disable-library-validation with the
+// value true. Else it returns VerdictOK. Other lines can hold "flags=" (for
+// example "Executable Segment flags=0x1"); the function ignores them.
 func ParseCodesign(details, entitlements string) Verdict {
 	runtimeFlag := false
 	for _, line := range strings.Split(details, "\n") {
+		if !strings.HasPrefix(line, "CodeDirectory ") {
+			continue
+		}
 		i := strings.Index(line, "flags=")
 		if i < 0 {
 			continue
@@ -111,17 +121,20 @@ func ParseCodesign(details, entitlements string) Verdict {
 	if !runtimeFlag {
 		return VerdictOK
 	}
-	i := strings.Index(entitlements, allowDyldEnv)
-	if i < 0 {
-		return VerdictHardened
+	if entitlementTrue(entitlements, allowDyldEnv) && entitlementTrue(entitlements, disableLibVal) {
+		return VerdictOK
 	}
-	// An entitlement with the value false does not allow the variables.
-	after := strings.TrimSpace(entitlements[i+len(allowDyldEnv):])
-	after = strings.TrimSpace(strings.TrimPrefix(after, "</key>"))
-	if strings.HasPrefix(after, "<false/>") {
-		return VerdictHardened
+	return VerdictHardened
+}
+
+// entitlementTrue reports whether the entitlements XML has key with the
+// value <true/>.
+func entitlementTrue(xml, key string) bool {
+	_, after, ok := strings.Cut(xml, "<key>"+key+"</key>")
+	if !ok {
+		return false
 	}
-	return VerdictOK
+	return strings.HasPrefix(strings.TrimSpace(after), "<true/>")
 }
 
 // MachoArch reads the slices of a Mach-O file, thin or fat. cpus holds the

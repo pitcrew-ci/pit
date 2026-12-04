@@ -16,12 +16,13 @@ import (
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
-// mdutilAll is a text of mdutil -s -a. The form is from memory, not from a
-// macOS run.
-const mdutilAll = "/:\n\tIndexing enabled. \n/System/Volumes/Data:\n\tIndexing enabled. \n/Volumes/USB:\n\tIndexing disabled.\n/Volumes/Odd:\n\tError: unknown state.\n"
+// mdutilAll is a text of mdutil -s -a. The first three volumes are the
+// text on macos-15 (CI run 47240301052), with the space after "enabled.".
+// The last two volumes are not from a macOS run.
+const mdutilAll = "/:\n\tIndexing enabled. \n/System/Volumes/Data:\n\tIndexing enabled. \n/System/Volumes/Preboot:\n\tIndexing enabled. \n/Volumes/USB:\n\tIndexing disabled.\n/Volumes/Odd:\n\tError: unknown state.\n"
 
 func TestSpotlightStates(t *testing.T) {
-	want := map[string]bool{"/": true, "/System/Volumes/Data": true, "/Volumes/USB": false}
+	want := map[string]bool{"/": true, "/System/Volumes/Data": true, "/System/Volumes/Preboot": true, "/Volumes/USB": false}
 	if got := spotlightStates(mdutilAll); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
 	}
@@ -31,14 +32,14 @@ func TestHygieneMacOS(t *testing.T) {
 	mf := filepath.Join(t.TempDir(), ManifestName)
 	x := &fakeExec{outputs: map[string]string{"mdutil -s -a": mdutilAll}}
 	r := applyHygiene(context.Background(), x, "macos", mf)
-	if r != (Result{"hygiene", "applied", "stopped Spotlight indexing on /, /System/Volumes/Data"}) {
+	if r != (Result{"hygiene", "applied", "stopped Spotlight indexing on /, /System/Volumes/Data, /System/Volumes/Preboot"}) {
 		t.Fatalf("enabled: %+v", r)
 	}
-	want := []string{"mdutil -s -a", "sudo -n true", "sudo -n mdutil -i off /", "sudo -n mdutil -i off /System/Volumes/Data"}
+	want := []string{"mdutil -s -a", "sudo -n true", "sudo -n mdutil -i off /", "sudo -n mdutil -i off /System/Volumes/Data", "sudo -n mdutil -i off /System/Volumes/Preboot"}
 	if !reflect.DeepEqual(x.calls, want) {
 		t.Fatalf("enabled: calls %v", x.calls)
 	}
-	wantCh := []Change{{Kind: "spotlight", Target: "/"}, {Kind: "spotlight", Target: "/System/Volumes/Data"}}
+	wantCh := []Change{{Kind: "spotlight", Target: "/"}, {Kind: "spotlight", Target: "/System/Volumes/Data"}, {Kind: "spotlight", Target: "/System/Volumes/Preboot"}}
 	if got := readChanges(t, mf); !reflect.DeepEqual(got, wantCh) {
 		t.Fatalf("manifest %+v", got)
 	}
@@ -57,7 +58,7 @@ func TestHygieneMacOS(t *testing.T) {
 	}
 
 	mf = filepath.Join(t.TempDir(), ManifestName)
-	x = &fakeExec{outputs: map[string]string{"mdutil -s -a": mdutilAll}, failOn: "sudo -n mdutil -i off /System"}
+	x = &fakeExec{outputs: map[string]string{"mdutil -s -a": mdutilAll}, failOn: "sudo -n mdutil -i off /System/Volumes/Data"}
 	r = applyHygiene(context.Background(), x, "macos", mf)
 	if r.Result != "failed" || !reflect.DeepEqual(readChanges(t, mf), wantCh[:1]) {
 		t.Fatalf("second volume fails: %+v, manifest %+v", r, readChanges(t, mf))
@@ -146,21 +147,74 @@ func TestScriptInterpreter(t *testing.T) {
 	}
 }
 
+// goDetails is the text of codesign -d --verbose=4 for the Go toolchain on
+// macos-15 arm64 (CI run 47240301052). It has the hardened runtime and a
+// second line with "flags=".
+const goDetails = `Executable=/Users/runner/hostedtoolcache/go/1.27.4/arm64/bin/go
+Identifier=org.golang.go
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=125561 flags=0x10000(runtime) hashes=3918+2 location=embedded
+VersionPlatform=1
+VersionMin=851968
+VersionSDK=1704448
+Hash type=sha256 size=32
+CandidateCDHash sha256=63ddb16cc4d0d9792d2f9a1b75d3833de96b2ebf
+CandidateCDHashFull sha256=63ddb16cc4d0d9792d2f9a1b75d3833de96b2ebf8a46a285bc88f72e9aefe438
+Hash choices=sha256
+CMSDigest=63ddb16cc4d0d9792d2f9a1b75d3833de96b2ebf8a46a285bc88f72e9aefe438
+CMSDigestType=2
+Executable Segment base=0
+Executable Segment limit=12599296
+Executable Segment flags=0x1
+Page size=4096
+CDHash=63ddb16cc4d0d9792d2f9a1b75d3833de96b2ebf
+Signature size=8991
+Authority=Developer ID Application: Google LLC (EQHXZ8M8AV)
+`
+
+// synctestDetails is the text for the linker-signed test program on
+// macos-15 arm64 (CI run 47240301052).
+const synctestDetails = `Executable=/Users/runner/work/_temp/pit-e2e/synctest
+Identifier=synctest
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=385 flags=0x20002(adhoc,linker-signed) hashes=9+0 location=embedded
+Executable Segment base=0
+Executable Segment limit=4216
+Executable Segment flags=0x1
+Page size=4096
+Signature=adhoc
+Info.plist=not bound
+`
+
+// entsXML makes a text of codesign -d --entitlements - --xml in the real
+// form (CI run 47240301052): an Executable= line, then the XML on one line
+// with the https DTD. No program on the runner images has the two
+// entitlements of pit; the values here are not from a macOS run.
+func entsXML(body string) string {
+	return "Executable=/opt/x\n" + `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>` + body + "</dict></plist>\n"
+}
+
 func TestParseCodesign(t *testing.T) {
-	// These fixtures come from the codesign documentation and memory, not
-	// from a macOS run. The CI job on macOS prints the real text.
-	hardened := "Executable=/opt/x\nIdentifier=x\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+0 location=embedded\n"
-	allowXML := `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.allow-dyld-environment-variables</key><true/></dict></plist>`
-	denyXML := strings.Replace(allowXML, "<true/>", "<false/>", 1)
+	allow := "<key>" + allowDyldEnv + "</key><true/>"
+	noLV := "<key>" + disableLibVal + "</key><true/>"
+	both := entsXML(allow + noLV)
 	cases := []struct {
 		name, details, ents string
 		want                Verdict
 	}{
-		{"hardened", hardened, "", VerdictHardened},
-		{"entitlement", hardened, allowXML, VerdictOK},
-		{"entitlement false", hardened, denyXML, VerdictHardened},
-		{"adhoc", "CodeDirectory v=20400 size=1 flags=0x20002(adhoc,linker-signed) hashes=1+0 location=embedded\n", "", VerdictOK},
+		{"hardened, no entitlements", goDetails, "Executable=/opt/x\n", VerdictHardened},
+		{"hardened, both entitlements", goDetails, both, VerdictOK},
+		{"hardened, no disable-library-validation", goDetails, entsXML(allow), VerdictHardened},
+		{"hardened, no allow-dyld-environment-variables", goDetails, entsXML(noLV), VerdictHardened},
+		{"hardened, allow false", goDetails, strings.Replace(both, "</key><true/>", "</key><false/>", 1), VerdictHardened},
+		{"hardened, other entitlement", goDetails, entsXML("<key>com.apple.application-identifier</key><string>com.apple.python3</string>"), VerdictHardened},
+		{"linker-signed", synctestDetails, "Executable=/opt/x\n", VerdictOK},
+		{"adhoc", "CodeDirectory v=20500 size=1 flags=0x2(adhoc) hashes=1+0 location=embedded\n", "", VerdictOK},
+		{"none", "CodeDirectory v=20100 size=1 flags=0x0(none) hashes=1+0 location=embedded\n", "", VerdictOK},
+		// Not seen on a runner: two flags with runtime.
 		{"two flags", "CodeDirectory v=20500 size=1 flags=0x10002(adhoc,runtime) hashes=1+0\n", "", VerdictHardened},
+		// Only the CodeDirectory line counts.
+		{"runtime on another line", "Executable Segment flags=0x1(runtime)\n", "", VerdictOK},
 		{"empty", "", "", VerdictOK},
 	}
 	for _, c := range cases {
@@ -313,8 +367,8 @@ func TestInspectHardened(t *testing.T) {
 	// Inspect gives codesign the resolved path (/private/var on macOS).
 	p, _ := filepath.EvalSymlinks(writeFile(t, "prog", thinMacho(macho.CpuArm64, subArm64All)))
 	x := &fakeExec{outputs: map[string]string{
-		"codesign -d --verbose=4 " + p:            "CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+0 location=embedded\n",
-		"codesign -d --entitlements - --xml " + p: "",
+		"codesign -d --verbose=4 " + p:            goDetails,
+		"codesign -d --entitlements - --xml " + p: "Executable=" + p + "\n",
 	}}
 	if v, r := Inspect(context.Background(), x, p); v != VerdictHardened || r != reasonHardened {
 		t.Fatalf("%s %q", v, r)
