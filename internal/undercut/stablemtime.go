@@ -93,8 +93,7 @@ func ParseLsFiles(out []byte) (map[string]int64, error) {
 
 // StableMtime sets file times under dir. Mode "fixed" gives each entry the
 // base time. Mode "blob" gives each tracked file a time from its blob id.
-func StableMtime(ctx context.Context, dir, mode string, ls LsFiles) (MtimeStats, error) {
-	var st MtimeStats
+func StableMtime(ctx context.Context, dir, mode string, ls LsFiles) (st MtimeStats, _ error) {
 	if mode != "blob" && mode != "fixed" {
 		return st, fmt.Errorf("unknown mode %q: use blob or fixed", mode)
 	}
@@ -121,6 +120,9 @@ func StableMtime(ctx context.Context, dir, mode string, ls LsFiles) (MtimeStats,
 
 	var ids map[string]int64
 	if mode == "blob" {
+		if ls == nil {
+			return st, errors.New("no ls-files function given")
+		}
 		out, err := ls(ctx, dir)
 		if err != nil {
 			return st, fmt.Errorf("%w: %v", ErrNotGit, err)
@@ -150,8 +152,13 @@ func StableMtime(ctx context.Context, dir, mode string, ls LsFiles) (MtimeStats,
 		}
 	}
 
+	lastDir := ""
 	walkErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			// WalkDir calls again for a folder that it counted but cannot read.
+			if d != nil && d.IsDir() && path == lastDir {
+				st.Dirs--
+			}
 			fail(err)
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
@@ -165,7 +172,12 @@ func StableMtime(ctx context.Context, dir, mode string, ls LsFiles) (MtimeStats,
 			if d.Name() == ".git" && path != dir {
 				return fs.SkipDir
 			}
+			lastDir = path
 			set(path, StableMtimeBase, &st.Dirs)
+			return nil
+		}
+		if d.Name() == ".git" {
+			// A .git file (worktree or submodule) keeps its time in the two modes.
 			return nil
 		}
 		if mode == "fixed" {

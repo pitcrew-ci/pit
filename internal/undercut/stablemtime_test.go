@@ -137,6 +137,45 @@ func TestStableMtimeBlob(t *testing.T) {
 	if st.Files != 3 || st.Dirs != 3 || st.Errors != 0 {
 		t.Errorf("stats = %+v", st)
 	}
+	if st.Elapsed <= 0 {
+		t.Errorf("Elapsed = %v, want > 0", st.Elapsed)
+	}
+}
+
+func TestStableMtimeNilLs(t *testing.T) {
+	dir := tree(t, map[string]string{"a": "a"})
+	if _, err := StableMtime(context.Background(), dir, "blob", nil); err == nil {
+		t.Error("want error")
+	}
+}
+
+func TestStableMtimeGitFileKeepsTime(t *testing.T) {
+	dir := tree(t, map[string]string{"a": "a", "sub/.git": "gitdir: x"})
+	if _, err := StableMtime(context.Background(), dir, "fixed", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mtime(t, filepath.Join(dir, "sub/.git")); got != oldTime.Unix() {
+		t.Errorf(".git file changed: %d", got)
+	}
+}
+
+func TestStableMtimeUnreadableDirCountedOnce(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a non-root unix user")
+	}
+	dir := tree(t, map[string]string{"a": "a", "locked/b": "b"})
+	locked := filepath.Join(dir, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	st, err := StableMtime(context.Background(), dir, "fixed", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Errors != 1 || st.Dirs != 1 || st.Files != 1 {
+		t.Errorf("stats = %+v", st)
+	}
 }
 
 func TestStableMtimeBlobChangedFileGetsNewTime(t *testing.T) {
@@ -195,12 +234,16 @@ func TestStableMtimeNotGit(t *testing.T) {
 	failing := func(ctx context.Context, d string) ([]byte, error) {
 		return nil, errors.New("fatal: detected dubious ownership in repository")
 	}
+	before := map[string]int64{}
+	for _, p := range []string{"a.txt", "d/b.txt", "d", "."} {
+		before[p] = mtime(t, filepath.Join(dir, p))
+	}
 	_, err := StableMtime(context.Background(), dir, "blob", failing)
 	if !errors.Is(err, ErrNotGit) || !strings.Contains(err.Error(), "dubious ownership") {
 		t.Fatalf("err = %v", err)
 	}
 	for _, p := range []string{"a.txt", "d/b.txt", "d", "."} {
-		if got := mtime(t, filepath.Join(dir, p)); got == StableMtimeBase {
+		if got := mtime(t, filepath.Join(dir, p)); got != before[p] {
 			t.Errorf("%s changed", p)
 		}
 	}
@@ -248,7 +291,7 @@ func TestGitLsFilesRealRepo(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", dir,
-			"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+			"-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
