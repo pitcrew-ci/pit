@@ -1,0 +1,12 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{define "head"}}#!/bin/bash
+# Made by: pit garage preset {{.Name}} --format brew
+set -euo pipefail
+{{range .Notes}}# {{.}}
+{{end}}
+# The data folder. Set PIT_GARAGE_DATA to choose it, for example a new folder
+# below the RAM disk of pit undercut --tmpfs DIR:SIZE.
+DATA="${PIT_GARAGE_DATA:-${RUNNER_TEMP:-/tmp}/pit-{{.Name}}}"
+brew install {{.Formula}}
+BIN="$(brew --prefix {{.Formula}})/bin"
+{{end}}

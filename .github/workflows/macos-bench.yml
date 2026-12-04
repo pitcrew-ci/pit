@@ -1,0 +1,38 @@
+name: macos-bench
+
+# Measurements of pit on macOS (design section 9.3). Start it by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        type: choice
+        options: [macos-15, macos-26, macos-15-intel, macos-15-xlarge]
+        default: macos-15
+      runs:
+        description: Runs for each case
+        type: string
+        default: "10"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
+      - name: Install the tools
+        run: brew install postgresql@17 fio
+      - name: Measure
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: bash scripts/macos-bench.sh "$RUNNER_TEMP/pit" "$RUNS" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -5,6 +5,7 @@ package undercut
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -76,6 +77,10 @@ func writeMountInfo(t *testing.T, lines ...string) {
 	old := mountInfoPath
 	mountInfoPath = p
 	t.Cleanup(func() { mountInfoPath = old })
+	// On a macOS host, isMountPoint reads statfs first. The fake table wins.
+	oldStat := statMount
+	statMount = func(string) (mountPoint, error) { return mountPoint{}, errors.New("the test uses the mount table") }
+	t.Cleanup(func() { statMount = oldStat })
 }
 
 func mountLine(dir, fstype, source string) string {
@@ -123,7 +128,7 @@ func TestPersistentAllowedWithFlag(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []Change{{"umount", xd}, {"unmask", "apt-daily.timer"}, {"unmask", "snapd.service"}}
+	want := []Change{{Kind: "umount", Target: xd}, {Kind: "unmask", Target: "apt-daily.timer"}, {Kind: "unmask", Target: "snapd.service"}}
 	if m.Version != 1 || !reflect.DeepEqual(m.Changes, want) {
 		t.Errorf("manifest = %+v, want %v", m, want)
 	}
@@ -424,29 +429,26 @@ func TestMountInfoParsing(t *testing.T) {
 	}
 }
 
-func TestNosyncSkipsOnNonLinuxHost(t *testing.T) {
+func TestNosyncSkipsOnUnsupportedSystem(t *testing.T) {
 	setup(t, false)
-	old := hostOS
-	hostOS = "darwin"
-	t.Cleanup(func() { hostOS = old })
 	var out strings.Builder
 	// RUNNER_OS is empty here, as on a laptop.
-	res, err := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip", Strict: false}, &fakeExec{}, t.TempDir(), &out)
+	res, err := Run(context.Background(), ci.Context{}, Options{Profile: "fast", Nosync: "skip", OS: "windows"}, &fakeExec{}, t.TempDir(), &out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := find(res, "nosync")
-	if r == nil || r.Result != "skipped" || !strings.Contains(r.Reason, "Linux") {
+	if r == nil || r.Result != "skipped" || r.Reason != "libnosync has no build for windows" {
 		t.Fatalf("nosync = %+v", r)
 	}
 	if out.Len() != 0 {
-		t.Errorf("export lines on a non-Linux host: %q", out.String())
+		t.Errorf("export lines on an unsupported system: %q", out.String())
 	}
 }
 
 func TestNosyncRunnerOSStillWins(t *testing.T) {
 	setup(t, false)
-	res, err := Run(context.Background(), ci.Context{OS: "macOS"}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
+	res, err := Run(context.Background(), ci.Context{OS: "Windows"}, Options{Profile: "fast", Nosync: "skip"}, &fakeExec{}, t.TempDir(), &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +551,7 @@ func TestTmpfsMakesTheMissingMountPointAsTheUser(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	if w := []Change{{"rmdir", dir}, {"umount", dir}}; !reflect.DeepEqual(m.Changes, w) {
+	if w := []Change{{Kind: "rmdir", Target: dir}, {Kind: "umount", Target: dir}}; !reflect.DeepEqual(m.Changes, w) {
 		t.Errorf("manifest = %v, want %v", m.Changes, w)
 	}
 	// Revert: umount first, then rmdir. The mount table holds the tmpfs at first.
@@ -608,7 +610,7 @@ func TestRevertRmdirSafety(t *testing.T) {
 	os.Symlink(base, link)
 	writeMountInfo(t, mountLine(mounted, "tmpfs", "pit-undercut"))
 	for _, d := range []string{notEmpty, mounted, link, filepath.Join(base, "gone"), "relative", base + "/../x"} {
-		if err := addChange(stateManifest(), Change{changeRmdir, d}); err != nil {
+		if err := addChange(stateManifest(), Change{Kind: changeRmdir, Target: d}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -687,7 +689,7 @@ func TestTmpfsRecordsEachFolderThatPitMade(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []Change{{"rmdir", filepath.Join(base, "a")}, {"rmdir", dir}, {"umount", dir}}
+	want := []Change{{Kind: "rmdir", Target: filepath.Join(base, "a")}, {Kind: "rmdir", Target: dir}, {Kind: "umount", Target: dir}}
 	if !reflect.DeepEqual(m.Changes, want) {
 		t.Errorf("manifest = %v, want %v", m.Changes, want)
 	}

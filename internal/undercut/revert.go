@@ -24,12 +24,22 @@ const (
 	changeUnmask = "unmask" // Target is a unit of HygieneUnits
 	changeUmount = "umount" // Target is a directory with a tmpfs of pit
 	changeRmdir  = "rmdir"  // Target is a mount point that pit made
+	// changeRamdisk: Target is the mount point of a macOS RAM disk. Device
+	// is the device that pit attached, Sectors is its size in 512-byte
+	// sectors, and Created is the create date in its HFS+ volume header.
+	changeRamdisk = "ramdisk"
+	// changeSpotlight: Target is a macOS volume where pit stopped Spotlight
+	// indexing.
+	changeSpotlight = "spotlight"
 )
 
 // Change is one host change that pit made and that --revert can undo.
 type Change struct {
-	Kind   string `json:"kind"`
-	Target string `json:"target"`
+	Kind    string `json:"kind"`
+	Target  string `json:"target"`
+	Device  string `json:"device,omitempty"`
+	Sectors int64  `json:"sectors,omitempty"`
+	Created uint32 `json:"hfs_created,omitempty"`
 }
 
 type manifest struct {
@@ -125,6 +135,21 @@ func addChange(path string, ch Change) error {
 	return writeManifest(path, m)
 }
 
+// replaceChange puts ch in the place of old in the manifest.
+func replaceChange(path string, old, ch Change) error {
+	m, err := readManifest(path)
+	if err != nil {
+		return err
+	}
+	for i := range m.Changes {
+		if m.Changes[i] == old {
+			m.Changes[i] = ch
+			return writeManifest(path, m)
+		}
+	}
+	return errors.New("no entry to replace")
+}
+
 // removeChange takes a change out of the manifest.
 func removeChange(path string, ch Change) error {
 	m, err := readManifest(path)
@@ -165,7 +190,7 @@ func Revert(ctx context.Context, c ci.Context, version string, x Exec) ([]Result
 		results[i].Reason = ci.Scrub(results[i].Reason, os.Getenv)
 	}
 	// The record has no profile: a revert run is not a profile.
-	if err := record(c, Options{Version: version}, results); err != nil && firstErr == nil {
+	if err := Record(c, Options{Version: version}, results); err != nil && firstErr == nil {
 		firstErr = err
 	}
 	return results, firstErr
@@ -254,8 +279,118 @@ func revertOne(ctx context.Context, x Exec, ch Change) Result {
 			return Result{"revert_umount", "failed", "could not unmount " + target}
 		}
 		return Result{"revert_umount", "applied", "unmounted " + target}
+	case changeRamdisk:
+		return revertRamdisk(ctx, x, ch)
+	case changeSpotlight:
+		return revertSpotlight(ctx, x, ch.Target)
 	}
 	return Result{"revert", "skipped", "entry dropped: unknown kind " + quoteTarget(ch.Kind)}
+}
+
+// mountedOn returns the folder where dev is mounted, from the text of mount.
+// A line has the form "/dev/disk4 on /private/tmp/x (hfs, local, ...)".
+func mountedOn(mountText, dev string) string {
+	for _, line := range strings.Split(mountText, "\n") {
+		rest, ok := strings.CutPrefix(line, dev+" on ")
+		if !ok {
+			continue
+		}
+		if i := strings.LastIndex(rest, " ("); i >= 0 {
+			rest = rest[:i]
+		}
+		return rest
+	}
+	return ""
+}
+
+// partitionMounted reports whether a partition of dev (dev followed by "s"
+// and a digit) is in the text of mount.
+func partitionMounted(mountText, dev string) bool {
+	for _, line := range strings.Split(mountText, "\n") {
+		rest, ok := strings.CutPrefix(line, dev+"s")
+		if ok && rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// revertRamdisk unmounts and detaches a RAM disk that pit made. It acts only
+// on a device that agrees with the entry: a ram:// image in hdiutil info
+// with the recorded size, no partitions, and the recorded HFS+ create date.
+// The
+// device must be mounted on the recorded folder or not mounted.
+func revertRamdisk(ctx context.Context, x Exec, ch Change) Result {
+	const a = "revert_ramdisk"
+	if !filepath.IsAbs(ch.Target) || filepath.Clean(ch.Target) != ch.Target {
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(ch.Target) + " is not a clean absolute path"}
+	}
+	if !ramDevice.MatchString(ch.Device) {
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(ch.Device) + " is not a disk device"}
+	}
+	if ch.Sectors <= 0 || ch.Created == 0 {
+		return Result{a, "skipped", "entry dropped: the entry for " + ch.Device + " has no size or no HFS+ mark"}
+	}
+	info, err := x.Output(ctx, "hdiutil", "info")
+	if err != nil {
+		return Result{a, "failed", "cannot read hdiutil info"}
+	}
+	img, ok := ramImages(string(info))[ch.Device]
+	switch {
+	case !ok:
+		return Result{a, "skipped", ch.Device + " is not an attached RAM disk"}
+	case img.Partitioned:
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " has partitions; pit did not make it"}
+	case img.Sectors != ch.Sectors:
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " has another size; pit did not make it"}
+	}
+	mt, err := x.Output(ctx, "mount")
+	if err != nil {
+		return Result{a, "failed", "cannot read the mount table"}
+	}
+	if partitionMounted(string(mt), ch.Device) {
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " has partitions; pit did not make it"}
+	}
+	on := mountedOn(string(mt), ch.Device)
+	if on != "" && on != ch.Target {
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " is mounted on " + on + ", not on " + ch.Target}
+	}
+	if mark, err := hfsMark(ch.Device); err != nil || mark != ch.Created {
+		return Result{a, "skipped", "entry dropped: the HFS+ volume on " + ch.Device + " is not the one that pit made"}
+	}
+	if on != "" {
+		if err := x.Run(ctx, "sudo", "-n", "umount", ch.Target); err != nil {
+			return Result{a, "failed", "could not unmount " + ch.Target}
+		}
+	}
+	if err := x.Run(ctx, "hdiutil", "detach", ch.Device); err != nil {
+		return Result{a, "failed", "could not detach " + ch.Device}
+	}
+	return Result{a, "applied", "unmounted " + ch.Target + " and detached " + ch.Device}
+}
+
+// revertSpotlight starts Spotlight indexing again on one volume where pit
+// stopped it.
+func revertSpotlight(ctx context.Context, x Exec, vol string) Result {
+	const a = "revert_spotlight"
+	if !filepath.IsAbs(vol) || filepath.Clean(vol) != vol {
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(vol) + " is not a clean absolute path"}
+	}
+	out, err := x.Output(ctx, "mdutil", "-s", "-a")
+	if err != nil {
+		return Result{a, "failed", "cannot read the Spotlight state"}
+	}
+	state, ok := spotlightStates(string(out))[vol]
+	switch {
+	case !ok:
+		return Result{a, "skipped", "entry dropped: " + quoteTarget(vol) + " is not a volume in mdutil -s -a"}
+	case state:
+		return Result{a, "skipped", "Spotlight indexing is already on for " + vol}
+	}
+	if err := x.Run(ctx, "sudo", "-n", "mdutil", "-i", "on", vol); err != nil {
+		return Result{a, "failed", "could not start Spotlight indexing on " + vol}
+	}
+	return Result{a, "applied", "started Spotlight indexing on " + vol}
 }
 
 // revertRmdir removes a mount point that pit made. The manifest holds this
@@ -276,7 +411,7 @@ func revertRmdir(target string) Result {
 	if !fi.IsDir() || !ownedByMe(fi) {
 		return Result{"revert_rmdir", "skipped", "entry dropped: " + target + " is not a folder of the calling user"}
 	}
-	if _, _, found, err := topMount(resolveDir(target)); err != nil {
+	if found, err := isMountPoint(resolveDir(target)); err != nil {
 		return Result{"revert_rmdir", "failed", "cannot read the mount table"}
 	} else if found {
 		return Result{"revert_rmdir", "failed", target + " is still a mount point"}

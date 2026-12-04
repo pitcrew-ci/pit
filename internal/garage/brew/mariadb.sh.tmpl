@@ -1,0 +1,17 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{template "head" .}}
+mkdir -p "$DATA"
+cat > "$DATA.cnf" <<'CONF'
+{{range .ConfLines}}{{.}}
+{{end}}CONF
+"$BIN/mariadb-install-db" --datadir="$DATA"
+nohup "$BIN/{{.Server}}" --defaults-file="$DATA.cnf" --datadir="$DATA" --socket="$DATA.sock" >"$DATA.log" 2>&1 &
+for _ in $(seq 1 60); do
+  if "$BIN/mariadb-admin" --socket="$DATA.sock" -uroot ping >/dev/null 2>&1; then
+    exit 0
+  fi
+  sleep 1
+done
+echo "pit garage: {{.Server}} did not start in 60 s" >&2
+tail -n 50 "$DATA.log" >&2
+exit 1

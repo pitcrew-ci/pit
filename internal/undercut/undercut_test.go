@@ -15,13 +15,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
 	"github.com/pitcrew-ci/pit/internal/fetch"
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 )
+
+// TestMain makes Run use the Linux rules when a test does not set
+// Options.OS, also on a macOS host.
+func TestMain(m *testing.M) {
+	hostGOOS = "linux"
+	// The tests do not read real devices.
+	hfsMark = func(string) (uint32, error) { return testMark, nil }
+	os.Exit(m.Run())
+}
 
 // The mount options hold the user and group of the test process.
 var uid, gid = fmt.Sprint(os.Getuid()), fmt.Sprint(os.Getgid())
@@ -31,7 +42,15 @@ type fakeExec struct {
 	failSudo bool
 	active   map[string]bool
 	failPref []string          // a command that starts with one of these fails
+	failOn   string            // Run fails for a command line that starts with this text
 	after    func(line string) // runs after a call, when set
+	// outputs maps a full command line to the text of Output and OutputEnv.
+	// A missing key gives an error.
+	outputs map[string]string
+	// envs holds the environment of each OutputEnv call.
+	envs [][]string
+	// onEnv, when set, gives the result of OutputEnv.
+	onEnv func(env []string, line string) ([]byte, int, error)
 }
 
 func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
@@ -39,6 +58,9 @@ func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
 	f.calls = append(f.calls, line)
 	if f.after != nil {
 		defer f.after(line)
+	}
+	if f.failOn != "" && strings.HasPrefix(line, f.failOn) {
+		return errors.New("failed: " + f.failOn)
 	}
 	for _, p := range f.failPref {
 		if strings.HasPrefix(line, p) {
@@ -57,8 +79,54 @@ func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
 	return nil
 }
 
+func (f *fakeExec) Output(_ context.Context, name string, args ...string) ([]byte, error) {
+	line := strings.Join(append([]string{name}, args...), " ")
+	f.calls = append(f.calls, line)
+	if name == "sudo" && f.failSudo {
+		return nil, errors.New("sudo: a password is required")
+	}
+	out, ok := f.outputs[line]
+	if !ok {
+		return nil, errors.New("no output for " + line)
+	}
+	return []byte(out), nil
+}
+
+func (f *fakeExec) OutputEnv(_ context.Context, env []string, name string, args ...string) ([]byte, int, error) {
+	line := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	f.envs = append(f.envs, append([]string(nil), env...))
+	if f.onEnv != nil {
+		return f.onEnv(env, line)
+	}
+	out, ok := f.outputs[line]
+	if !ok {
+		return nil, -1, errors.New("no output for " + line)
+	}
+	return []byte(out), 0, nil
+}
+
+// requests records the paths that the fake release server got.
+type requests struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (r *requests) list() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.paths...)
+}
+
 // setup serves a fake libnosync release and points pit at temp folders.
 func setup(t *testing.T, tamper bool) (results string) {
+	t.Helper()
+	results, _ = setupServer(t, tamper)
+	return results
+}
+
+// setupServer is setup that also returns the request paths of the server.
+func setupServer(t *testing.T, tamper bool) (results string, reqs *requests) {
 	t.Helper()
 	body := []byte("fake library")
 	sum := sha256.Sum256(body)
@@ -72,8 +140,13 @@ func setup(t *testing.T, tamper bool) (results string) {
 			pins[fetch.Key(fetch.Tool{Repo: "libnosync", Tag: fetch.LibnosyncTag, File: fmt.Sprintf("libnosync-%s-%s.so", libc, m)})] = hexSum
 		}
 	}
+	pins[fetch.Key(fetch.Tool{Repo: "libnosync", Tag: fetch.LibnosyncTag, File: "libnosync-macos-universal.dylib"})] = hexSum
 	t.Cleanup(fetch.SetPinnedForTest(pins))
+	reqs = &requests{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqs.mu.Lock()
+		reqs.paths = append(reqs.paths, r.URL.Path)
+		reqs.mu.Unlock()
 		w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
@@ -83,7 +156,7 @@ func setup(t *testing.T, tamper bool) (results string) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	results = t.TempDir()
 	t.Setenv("PIT_DIR", results)
-	return results
+	return results, reqs
 }
 
 func writeEvent(t *testing.T, head, base string) string {
@@ -154,7 +227,7 @@ func TestNosyncInActions(t *testing.T) {
 	}
 	data, _ := os.ReadFile(envf)
 	s := string(data)
-	for _, want := range []string{"LD_PRELOAD=", "NOSYNC_MODE=count", "NOSYNC_DIR=" + filepath.Join(results, "nosync")} {
+	for _, want := range []string{"LD_PRELOAD=", "NOSYNC_MODE=count", "NOSYNC_DIR=" + filepath.Join(results, "nosync"), "PIT_NOSYNC_LIB="} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("env file lacks %q:\n%s", want, s)
 		}
@@ -168,8 +241,11 @@ func TestNosyncOutsideActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out.String(), "export "); n != 3 {
-		t.Fatalf("want 3 export lines, got %d:\n%s", n, out.String())
+	if n := strings.Count(out.String(), "export "); n != 4 {
+		t.Fatalf("want 4 export lines, got %d:\n%s", n, out.String())
+	}
+	if !strings.Contains(out.String(), "export PIT_NOSYNC_LIB=") {
+		t.Fatalf("no PIT_NOSYNC_LIB line:\n%s", out.String())
 	}
 	// Only the results folder and the cache change.
 	if _, err := os.Stat(filepath.Join(results, "results.otlp.jsonl")); err != nil {
@@ -318,6 +394,9 @@ func TestChecksumMismatchInRun(t *testing.T) {
 }
 
 func TestStaticCheck(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the static check reads ELF files")
+	}
 	dir := t.TempDir()
 	src := filepath.Join(dir, "main.go")
 	os.WriteFile(src, []byte("package main\nfunc main(){}\n"), 0o644)
@@ -373,6 +452,9 @@ func TestResultsLogged(t *testing.T) {
 }
 
 func TestStrictIgnoresStaticCheckAndGuard(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the static check reads ELF files")
+	}
 	setup(t, false)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "main.go")
@@ -451,5 +533,15 @@ func TestNosyncNoDoublePreload(t *testing.T) {
 	data, _ = os.ReadFile(envf)
 	if !strings.Contains(string(data), " /usr/lib/libjemalloc.so\n") {
 		t.Fatalf("old value lost:\n%s", data)
+	}
+}
+
+func TestRamdiskOtherSystem(t *testing.T) {
+	setup(t, false)
+	x := &fakeExec{}
+	o := Options{Profile: "fast", Nosync: "off", OS: "windows", Tmpfs: []TmpfsSpec{{"/x", 256}}, AllowPersistent: true}
+	res, _ := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
+	if len(res) != 1 || res[0] != (Result{"tmpfs", "skipped", "no RAM disk support for windows"}) || len(x.calls) != 0 {
+		t.Fatalf("results %+v, calls %v", res, x.calls)
 	}
 }

@@ -56,5 +56,37 @@ func Doctor(probe map[string]any) []Finding {
 		out = append(out, Finding{"cpu_quota", "INFO",
 			"A CPU quota limits the job: cpu.max is " + s + ".", ""})
 	}
+	out = append(out, doctorMacOS(probe)...)
+	return out
+}
+
+// doctorMacOS gives the checks of the macos section. A probe of another
+// system has an empty macos section, so it gives no finding, except
+// no_docker, which also needs meta.os_kind macos.
+func doctorMacOS(probe map[string]any) []Finding {
+	var out []Finding
+	if s, _ := dig(probe, "macos", "spotlight_root").(string); s == "enabled" {
+		out = append(out, Finding{"spotlight_on", "INFO",
+			"Spotlight indexes the root volume.", "pit undercut --hygiene"})
+	}
+	if n, ok := num(dig(probe, "macos", "memory_pressure_level")); ok && n >= 2 {
+		out = append(out, Finding{"memory_pressure", "WARN",
+			"The memory pressure level is warning or critical.", "Use a smaller RAM disk or a larger runner."})
+	}
+	if n, ok := num(dig(probe, "macos", "rosetta_translated")); ok && n == 1 {
+		out = append(out, Finding{"rosetta", "WARN",
+			"The probe ran under Rosetta: the programs are x86_64 programs on an arm64 host.", "Use the arm64 build."})
+	}
+	if s, _ := dig(probe, "macos", "sip_status").(string); s == "disabled" {
+		out = append(out, Finding{"sip_off", "INFO",
+			"System Integrity Protection is off.",
+			"No action. The hosted runners have SIP off. Do not set DYLD_INSERT_LIBRARIES for the job; use pit undercut exec."})
+	}
+	if s, _ := dig(probe, "meta", "os_kind").(string); s == "macos" {
+		if d, _ := dig(probe, "containers", "docker_server").(string); d == "" {
+			out = append(out, Finding{"no_docker", "INFO",
+				"No Docker server runs on this macOS runner.", "pit garage preset NAME --format brew"})
+		}
+	}
 	return out
 }

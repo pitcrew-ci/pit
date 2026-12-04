@@ -17,6 +17,50 @@ Use one of these ways.
 - Use the image `ghcr.io/pitcrew-ci/pit:<version>` (or `:latest`). It
   supports `linux/amd64` and `linux/arm64`.
 
+## macOS
+
+On macOS, pit makes these changes:
+
+- `pit undercut` downloads the macOS libnosync and runs a load self-test. It
+  writes `PIT_NOSYNC_LIB`, `NOSYNC_MODE` and `NOSYNC_DIR`. It never writes
+  `DYLD_INSERT_LIBRARIES` for the job, because some system programs stop with
+  it on Apple silicon.
+- `pit undercut exec -- COMMAND` starts one program with the library, for
+  example `postgres` or a Go test binary
+  (`go test -exec "pit undercut exec --" ./...`). The programs that it starts
+  do not get the library.
+- `--tmpfs DIR:SIZE` makes a RAM disk. `--hygiene` stops Spotlight indexing.
+- `pit garage preset NAME --format brew` starts a database with Homebrew,
+  with the CI settings in its config file.
+
+### Limits on macOS
+
+1. No job-wide mode. pit does not set `DYLD_INSERT_LIBRARIES` for the job.
+   Only a program that you start with `pit undercut exec` gets the library.
+2. System programs and `arm64e` programs do not get the library. pit starts
+   a program in `/usr`, `/bin`, `/sbin` or `/System`, and a script with such
+   an interpreter, without the library. The reason: on Apple silicon some of
+   these programs stop with exit code 134 when they get the library
+   (`/bin/sync` and `/usr/bin/env`; `/bin/sh` on macOS 15). They are `arm64e`
+   programs, and the library has no `arm64e` part. This is the probable
+   cause, not a proved one. A Mac with System Integrity Protection on is not
+   tested.
+3. The hardened runtime. A program with the hardened runtime gets the library
+   only when its entitlements have both
+   `com.apple.security.cs.allow-dyld-environment-variables` and
+   `com.apple.security.cs.disable-library-validation`. Else pit starts the
+   program without the library. An example is the Go toolchain of
+   `actions/setup-go`.
+4. Launchers. A launcher, for example the Homebrew `python3`, starts the real
+   program. The real program gets the library only with `--inherit`.
+   `--inherit` keeps the library for one more program only.
+5. The library leaves the children. The library removes itself when it loads,
+   so the programs that the program starts do not get it. A forked child
+   keeps it.
+
+The speed gain on macOS is not measured yet. The benchmark workflow
+(`macos-bench.yml`) can run only after the merge to the default branch.
+
 ## Commands
 
 ### pit undercut
@@ -29,7 +73,8 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
 
 - `--profile fast|durable`. `fast` is the default. `durable` changes nothing.
 - `--nosync skip|count|off`. Downloads libnosync and sets `LD_PRELOAD`,
-  `NOSYNC_MODE` and `NOSYNC_DIR`. In GitHub Actions, pit writes them to
+  `NOSYNC_MODE`, `NOSYNC_DIR` and `PIT_NOSYNC_LIB` (the path of the
+  library). In GitHub Actions, pit writes them to
   `GITHUB_ENV`. Elsewhere, pit prints `export` lines for the shell.
   In the mode `count`, `pit summary` adds the line "fsync skip saves at most N s."
   It is the counted calls times the measured time of one call. It is also
@@ -53,19 +98,68 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   outside GitHub Actions removes the old record files (`PID-number.rec`) and
   `.last-convert` in its nosync folder. `pit undercut --revert` writes no run id.
 - `--tmpfs DIR:SIZE` (repeat for more). The size is required, for example `2g` or `512m`.
+  On macOS, pit makes a RAM disk with `hdiutil`, makes an HFS+ file system on it
+  and mounts it with `sudo -n`. The action name is `ramdisk`. pit refuses a size
+  larger than 50 % of the memory. When DIR is already a RAM disk that pit
+  made, pit makes no second one. The revert manifest must record the device,
+  and the device must have the recorded size and the recorded create date in
+  its HFS+ volume header.
+  A call with another size keeps the old size and says so. When DIR is
+  another mount point, also a RAM disk that pit did not make, pit refuses it.
+  The result shows the device, for example `/dev/disk4`. `pit undercut --revert`
+  removes the RAM disk. To remove it by hand, run `sudo umount DIR`, then
+  `hdiutil detach DEVICE`.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
+  On macOS, it stops Spotlight indexing (`sudo -n mdutil -i off VOLUME`) on each
+  volume where `mdutil -s -a` shows that indexing is on. This setting stays
+  after a reboot. `pit undercut --revert` starts indexing again on these
+  volumes only.
 - `--check-bin NAME` (repeat for more). Warns when the program is a static
   binary, because `LD_PRELOAD` has no effect on it. Default: `go` and `docker`.
+  On macOS, the inject check warns when pit does not insert the library into
+  the program: a system program, a script with a system interpreter, an
+  `arm64e` program, or a program with the hardened runtime that does not have
+  the two entitlements (see "Limits on macOS"). It also warns for
+  a launcher. The check reads files and runs `codesign -d`. It does not start
+  the program. Default on macOS: `postgres`, `mysqld`, `redis-server`,
+  `python3`, `node` and `go`.
 - `--allow-fork` keeps `fast` for pull requests from forks.
-- `--strict` exits with 1 when an action fails, or when an action that you asked for is skipped. The static-binary warning never fails a strict run.
+- `--strict` exits with 1 when an action fails, or when an action that you asked for is skipped. The static-binary warning and the inject check never fail a strict run.
 - `--allow-persistent` allows host changes on a persistent runner (see below).
 - `--revert` undoes the host changes that pit recorded. It is safe to run it more than once. It does not combine with `--tmpfs`, `--hygiene` or `--allow-persistent`.
 
 Exit codes: 0 for success, 1 for a failure (also a failed revert step), 2 for a usage error.
 
+#### pit undercut exec
+
+```sh
+pit undercut exec -- postgres -D "$PGDATA"
+go test -exec "pit undercut exec --" ./...
+```
+
+`pit undercut exec -- COMMAND [ARGUMENT...]` starts one program with the
+library of `PIT_NOSYNC_LIB`. On Linux it sets `LD_PRELOAD`. On macOS it sets
+`DYLD_INSERT_LIBRARIES`. It sets `NOSYNC_MODE=skip` and `NOSYNC_DIR` only when
+they are not set. Then pit replaces itself with the program.
+
+- When `PIT_NOSYNC_LIB` is not set (the `durable` profile, a pull request from
+  a fork), pit starts the program without the library.
+- On macOS, pit runs the inject check first. pit does not insert the library
+  into a system program, a script with a system interpreter, an `arm64e`
+  program or a program with the hardened runtime that does not have the two
+  entitlements. The library removes itself
+  when it loads, so the programs that the program starts do not get it. A
+  forked child keeps it.
+- `--inherit` (macOS) sets `NOSYNC_INHERIT=1`: the library stays for one more
+  program. Use it for a launcher, for example the Homebrew `python3`.
+- pit never writes `DYLD_INSERT_LIBRARIES` to `GITHUB_ENV`.
+
+Exit codes: the exit code of the program, 127 when the program is not found,
+126 when pit cannot start it, 2 when there is no command.
+
 #### Persistent runners
 
-Host changes (`--tmpfs` mounts, `--hygiene` stop and mask of units) stay after the job. On a runner that lives after the job, they change all later jobs.
+Host changes stay after the job: on Linux the `--tmpfs` mounts and the `--hygiene` stop and mask of units, on macOS the RAM disks and the Spotlight setting. On a runner that lives after the job, they change all later jobs.
 pit treats a runner as persistent when it is not in GitHub Actions, or when `RUNNER_ENVIRONMENT` is not `github-hosted`. When the variable is unset, pit also treats the runner as persistent.
 
 On a persistent runner and without `--allow-persistent`:
@@ -73,11 +167,13 @@ On a persistent runner and without `--allow-persistent`:
 - pit skips `--tmpfs` and `--hygiene` and records a skipped action with the reason.
 - pit uses the `--nosync` mode `count` in place of `skip`. A crash with skip mode can leave a bad local cache. The nosync library changes only the environment of the job, so it stays on.
 
-pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it.
+pit records each host change in `undercut-revert.json` before it makes the change. On a persistent runner the file is in the state folder (`$XDG_STATE_HOME/pitcrew`, else `~/.local/state/pitcrew`), because the runner empties `RUNNER_TEMP` after each job. On other runners it is in the results folder. A mask is a runtime mask (`systemctl mask --runtime`), so a reboot removes it. On macOS, the Spotlight setting stays after a reboot. A RAM disk does not, but its manifest entry stays until `pit undercut --revert` drops it.
 
-Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. It does not combine with other options. Revert undoes only what pit can have made:
+Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tmpfs directories and to unmask and start the units again. On macOS, revert unmounts and detaches the RAM disks, and starts Spotlight indexing again on the volumes where pit stopped it. It does not combine with other options. Revert undoes only what pit can have made:
 
 - A unit must be in the list of `--hygiene`.
+- A macOS RAM disk must be a device of a `ram://` image in `hdiutil info`, with the recorded size, no partitions and the recorded HFS+ create date. It must be mounted on the recorded directory, or not mounted.
+- A macOS Spotlight volume must be in the output of `mdutil -s -a` with indexing off.
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
 - A directory to remove must be a folder of the calling user that pit recorded as made by pit. It must have no mount and no file. The sudo probe `sudo -n true` must work, so a sudoers rule for `mount` only is not enough.
@@ -95,6 +191,8 @@ pit telemetry --net --budget 120
 
 Options: `--disk-test`, `--net`, `--budget N`, `--strict`. When the download or the probe fails, pit writes an ERROR log record and exits 0. With `--strict` it exits 1. The checks are
 `thp_always`, `apt_timers`, `docker_json_log`, `dns_ndots` and `cpu_quota`.
+On macOS there are also `spotlight_on`, `memory_pressure`, `rosetta`, `sip_off`
+and `no_docker`.
 
 ### pit garage
 
@@ -107,11 +205,23 @@ pit garage preset postgres --version 17 --format services
 pit garage apply postgres
 ```
 
-Formats: `docker-args`, `compose`, `env`, `services`. The `services` format
+Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`, `brew`. The `services` format
 prints a GitHub `services:` entry with a `command` key (`--no-command` for
 GitHub Enterprise Server). `pit garage apply` sets the server flags in a
 running container: postgres, mysql, mariadb, redis and valkey. Presets: postgres, mysql,
 mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
+
+Three formats do not need Docker:
+
+- `args`: the server arguments on one line, for example
+  `postgres -D data $(pit garage preset postgres --format args)`.
+- `conf`: lines for the config file of the service (`postgresql.conf`,
+  `my.cnf`, `redis.conf`).
+- `brew` (macOS): a Bash script that installs the Homebrew formula, writes the
+  config lines and starts the service. It exists for postgres, mysql, mariadb,
+  redis and valkey. `--version` selects the formula version, for example
+  `postgresql@16`. Set `PIT_GARAGE_DATA` to choose the data folder. The script
+  does not insert the no-sync library.
 
 ### pit garage pg-template
 

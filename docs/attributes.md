@@ -25,7 +25,7 @@
 | `pitcrew.laps.stat` | enum (`p50`, `p95`) | development | Statistic that pit laps used for the comparison. |
 | `pitcrew.laps.step` | string | development | Label of the step that pit laps compared. |
 | `pitcrew.laps.verdict` | enum (`ok`, `regression`, `improvement`, `few_runs`, `no_recent`) | development | Verdict of pit laps for one step. |
-| `pitcrew.nosync.kind` | enum (`fsync`, `fdatasync`, `sync`, `syncfs`, `msync`, `sync_file_range`, `open_sync`) | development | Intercepted sync call kind. |
+| `pitcrew.nosync.kind` | enum (`fsync`, `fdatasync`, `sync`, `syncfs`, `msync`, `sync_file_range`, `open_sync`, `fullfsync`, `barrierfsync`) | development | Intercepted sync call kind. |
 | `pitcrew.nosync.mode` | string | development | Operating mode of libnosync. |
 | `pitcrew.nosync.open_sync_files` | int | development | Number of files opened with O_SYNC or O_DSYNC. libnosync does not time their writes, so when this is above 0 the saving is unknown. |
 | `pitcrew.nosync.saving_max` | double | development | Upper bound, in seconds, of the time that skip mode saves. It is the measured time of the counted sync calls. It leaves out the write time of files that are open with O_SYNC or O_DSYNC; see pitcrew.nosync.open_sync_files. |
@@ -43,7 +43,7 @@
 | `pitcrew.stewards.level` | enum (`error`, `warning`, `note`) | development | Level of the finding. The levels are the SARIF levels. |
 | `pitcrew.stewards.rule.id` | string | development | Stable identifier of the lint rule. |
 | `pitcrew.stewards.rule.name` | string | development | Short name of the lint rule. |
-| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`) | development | Undercut action name. |
+| `pitcrew.undercut.action` | enum (`nosync`, `tmpfs`, `hygiene`, `static_check`, `fork_guard`, `revert`, `revert_unmask`, `revert_umount`, `ramdisk`, `inject_check`, `exec`, `revert_ramdisk`, `revert_spotlight`) | development | Undercut action name. |
 | `pitcrew.undercut.profile` | enum (`fast`, `durable`) | development | Profile selected for the undercut run. |
 | `pitcrew.undercut.reason` | string | development | Short reason explaining why an action was skipped or failed. |
 | `pitcrew.undercut.result` | enum (`applied`, `skipped`, `failed`) | development | Outcome of an undercut action. |

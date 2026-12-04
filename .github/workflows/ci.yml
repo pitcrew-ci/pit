@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -35,12 +35,16 @@ jobs:
       - name: Lint the workflow files
         run: go run ./cmd/pit stewards lint . --public true --fail-on warning --no-record
       - name: Check the attribute registry
+        # The registry tools run in Docker.
+        if: runner.os == 'Linux'
         run: bash scripts/semconv.sh check
       - name: Generate and compare
+        if: runner.os == 'Linux'
         run: |
           bash scripts/semconv.sh generate
           git diff --exit-code -- internal/semconv docs/attributes.md
       - name: Check the pinned checksums
+        if: runner.os == 'Linux'
         run: |
           bash scripts/gen-sums.sh
           git diff --exit-code -- internal/fetch/sums.go
@@ -232,7 +236,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -243,3 +247,63 @@ jobs:
           go-version-file: go.mod
       - name: Build
         run: go build ./...
+
+  macos-e2e:
+    # pit undercut, exec, telemetry and summary on real macOS runners. The
+    # script also prints raw command texts for the parser fixtures.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
+      - name: End-to-end checks
+        run: bash scripts/macos-e2e.sh "$RUNNER_TEMP/pit"
+
+  macos-garage:
+    # The brew format of pit garage preset starts each service.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [postgres, mysql, mariadb, redis, valkey]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
+      - name: Start the service
+        env:
+          PRESET: ${{ matrix.preset }}
+          PIT_GARAGE_DATA: ${{ runner.temp }}/data
+        run: |
+          "$RUNNER_TEMP/pit" garage preset "$PRESET" --format brew > "$RUNNER_TEMP/svc.sh"
+          cat "$RUNNER_TEMP/svc.sh"
+          bash "$RUNNER_TEMP/svc.sh"
+      - name: Check the service
+        env:
+          PRESET: ${{ matrix.preset }}
+          PIT_GARAGE_DATA: ${{ runner.temp }}/data
+        run: |
+          set -euo pipefail
+          case "$PRESET" in
+          postgres) "$(brew --prefix postgresql@17)/bin/psql" -h /tmp -d postgres -c 'select 1' ;;
+          mysql) "$(brew --prefix mysql)/bin/mysqladmin" --socket="$PIT_GARAGE_DATA.sock" -uroot ping ;;
+          mariadb) "$(brew --prefix mariadb)/bin/mariadb-admin" --socket="$PIT_GARAGE_DATA.sock" -uroot ping ;;
+          redis) test "$("$(brew --prefix redis)/bin/redis-cli" ping)" = PONG ;;
+          valkey) test "$("$(brew --prefix valkey)/bin/valkey-cli" ping)" = PONG ;;
+          esac

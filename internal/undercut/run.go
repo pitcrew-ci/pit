@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
@@ -18,6 +20,10 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 )
 
+// hostGOOS is the Go system name of pit. Tests set it, so that the tests
+// of the Linux rules also pass on a macOS host.
+var hostGOOS = runtime.GOOS
+
 // OSExec runs real commands with os/exec.
 type OSExec struct{}
 
@@ -26,8 +32,24 @@ func (OSExec) Run(ctx context.Context, name string, args ...string) error {
 	return exec.CommandContext(ctx, name, args...).Run()
 }
 
+// Output runs the command and returns its stdout and stderr together.
+func (OSExec) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+// OutputEnv runs the command with the environment env. See Exec.
+func (OSExec) OutputEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, int, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if cmd.ProcessState != nil {
+		return out, cmd.ProcessState.ExitCode(), nil
+	}
+	return out, -1, err
+}
+
 // Run applies the profile in this order: guard, profile, nosync, tmpfs,
-// hygiene, static check. It appends one log record for each result.
+// hygiene, static check (Linux) or inject check (macOS). It appends one log record for each result.
 // It returns an error only for a write failure, or for a skipped or failed
 // action when Strict is set.
 func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, out io.Writer) ([]Result, error) {
@@ -39,6 +61,9 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 	}
 	if fsRoot == "" {
 		fsRoot = "/"
+	}
+	if o.OS == "" {
+		o.OS = TargetOS(c, hostGOOS)
 	}
 	var results []Result
 
@@ -56,43 +81,76 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 			downgraded = true
 		}
 		if o.Nosync != "off" {
-			r := applyNosync(ctx, c, o, fsRoot, out)
+			r := applyNosync(ctx, c, o, x, fsRoot, out)
 			if downgraded && r.Result == "applied" {
-				r.Reason += "; persistent runner: mode count, not skip (use --allow-persistent for skip)"
+				// The hint for pit undercut exec stays at the end.
+				hint := strings.HasSuffix(r.Reason, execHint)
+				r.Reason = strings.TrimSuffix(r.Reason, execHint) + "; persistent runner: mode count, not skip (use --allow-persistent for skip)"
+				if hint {
+					r.Reason += execHint
+				}
 			}
 			results = append(results, r)
 		}
 		manifest := ManifestPath(c)
 		for _, t := range o.Tmpfs {
+			action := "tmpfs"
+			if o.OS == "macos" {
+				action = "ramdisk"
+			}
 			if persistent {
-				results = append(results, Result{"tmpfs", "skipped", persistentReason(c, t.Dir)})
+				results = append(results, Result{action, "skipped", persistentReason(c, t.Dir)})
 				continue
 			}
-			results = append(results, applyTmpfs(ctx, x, t, manifest))
+			switch o.OS {
+			case "linux":
+				results = append(results, applyTmpfs(ctx, x, o.OS, t, manifest))
+			case "macos":
+				results = append(results, applyRamdisk(ctx, x, t, manifest))
+			default:
+				results = append(results, Result{"tmpfs", "skipped", "no RAM disk support for " + o.OS})
+			}
 		}
 		if o.Hygiene {
 			if persistent {
-				results = append(results, Result{"hygiene", "skipped", persistentReason(c, "systemd units")})
+				what := "systemd units"
+				if o.OS == "macos" {
+					what = "Spotlight indexing"
+				}
+				results = append(results, Result{"hygiene", "skipped", persistentReason(c, what)})
 			} else {
-				results = append(results, applyHygiene(ctx, x, manifest))
+				results = append(results, applyHygiene(ctx, x, o.OS, manifest))
 			}
 		}
 		if o.Nosync != "off" {
-			results = append(results, staticCheck(o.CheckBins)...)
+			bins := o.CheckBins
+			switch o.OS {
+			case "linux":
+				if bins == nil {
+					bins = []string{"go", "docker"}
+				}
+				results = append(results, staticCheck(bins)...)
+			case "macos":
+				if bins == nil {
+					bins = []string{"postgres", "mysqld", "redis-server", "python3", "node", "go"}
+				}
+				results = append(results, injectCheck(ctx, x, bins)...)
+			}
 		}
 	}
 
 	for i := range results {
 		results[i].Reason = ci.Scrub(results[i].Reason, os.Getenv)
 	}
-	if err := record(c, o, results); err != nil {
+	if err := Record(c, o, results); err != nil {
 		return results, err
 	}
 	if o.Strict {
 		for _, r := range results {
 			// Strict fails on a failure, or on a skipped action that the user asked for.
-			// The static check and the fork guard never fail a strict run.
-			if r.Action == "static_check" || r.Action == "fork_guard" {
+			// The static check, the inject check and the fork guard never
+			// fail a strict run.
+			if r.Action == "static_check" || r.Action == "inject_check" || r.Action == "fork_guard" {
 				continue
 			}
 			if r.Result == "skipped" || r.Result == "failed" {
@@ -115,7 +173,10 @@ func kv(k, v string) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
 }
 
-func record(c ci.Context, o Options, results []Result) error {
+// Record appends one log record for each result to the results file, with
+// the scope pit.undercut. A call with no profile (revert, exec) writes no
+// profile and no run id.
+func Record(c ci.Context, o Options, results []Result) error {
 	now := uint64(time.Now().UnixNano())
 	var logs []*logspb.LogRecord
 	// Outside GitHub Actions, the results file lives after the job. A run id

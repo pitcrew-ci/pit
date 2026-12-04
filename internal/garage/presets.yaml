@@ -8,6 +8,12 @@ postgres:
   notes:
     - "Run ANALYZE after seeding when autovacuum is off."
     - "Template databases for tests: see pit garage pg-template."
+  conf: ["fsync = off", "synchronous_commit = off", "full_page_writes = off", "wal_level = minimal", "max_wal_senders = 0", "max_wal_size = 2GB", "checkpoint_timeout = 30min", "random_page_cost = 1.1"]
+  brew:
+    formula: postgresql
+    version: "17"
+    template: postgres
+    notes: ["With fsync = off, wal_sync_method has no effect."]
 mysql:
   image: mysql
   args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
@@ -15,6 +21,12 @@ mysql:
   notes:
     - "Never use O_DIRECT on tmpfs."
     - "MySQL 8.0.21 and later: ALTER INSTANCE DISABLE INNODB REDO_LOG."
+  conf: ["[mysqld]", "skip-log-bin", "innodb_flush_log_at_trx_commit = 0", "innodb_doublewrite = 0", "performance_schema = OFF"]
+  brew:
+    formula: mysql
+    template: mysql
+    server: mysqld
+    notes: ["Start mysqld directly, not mysqld_safe, when you use pit undercut exec. mysqld_safe is a shell script: only its interpreter would get the library."]
 mariadb:
   image: mariadb
   args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
@@ -22,16 +34,26 @@ mariadb:
   notes:
     - "Never use O_DIRECT on tmpfs."
     - "MariaDB 11 and later: do not set innodb_flush_method. Use innodb_data_file_buffering=ON."
+  conf: ["[mysqld]", "skip-log-bin", "innodb_flush_log_at_trx_commit = 0", "innodb_doublewrite = 0", "performance_schema = OFF"]
+  brew:
+    formula: mariadb
+    template: mariadb
+    server: mariadbd
+    notes: ["Start mariadbd directly, not mysqld_safe, when you use pit undercut exec. mysqld_safe is a shell script: only its interpreter would get the library."]
 redis:
   image: redis
   args: ["--save", "", "--appendonly", "no"]
   notes:
     - "Set --maxmemory."
+  conf: ['save ""', "appendonly no"]
+  brew: {formula: redis, template: redis, server: redis-server}
 valkey:
   image: valkey/valkey
   args: ["--save", "", "--appendonly", "no"]
   notes:
     - "Set --maxmemory."
+  conf: ['save ""', "appendonly no"]
+  brew: {formula: valkey, template: redis, server: valkey-server}
 mongodb:
   image: mongo
   args: ["--wiredTigerCacheSizeGB", "0.5"]
@@ -39,6 +61,7 @@ mongodb:
   notes:
     - "storage.journal.enabled: false was removed in MongoDB 6.1 and later."
     - "The ephemeralForTest engine was removed in MongoDB 7.0."
+  conf: ["storage:", "  wiredTiger:", "    engineConfig:", "      cacheSizeGB: 0.5"]
 elasticsearch:
   image: docker.elastic.co/elasticsearch/elasticsearch
   env:
@@ -48,6 +71,7 @@ elasticsearch:
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
     - "The host needs vm.max_map_count>=262144."
+  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false"]
 opensearch:
   image: opensearchproject/opensearch
   env:
@@ -56,3 +80,4 @@ opensearch:
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
     - "The host needs vm.max_map_count>=262144."
+  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false"]

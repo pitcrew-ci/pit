@@ -1,0 +1,7 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{template "head" .}}
+"$BIN/initdb" --no-sync -D "$DATA"
+cat >> "$DATA/postgresql.conf" <<'CONF'
+{{range .ConfLines}}{{.}}
+{{end}}CONF
+"$BIN/pg_ctl" -D "$DATA" -l "$DATA.log" -w start
