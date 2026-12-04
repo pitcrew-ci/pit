@@ -190,7 +190,9 @@ file without `--allow-persistent`.
 Use the profile file with `docker run`:
 
 ```sh
+# Earlier step:
 pit undercut --seccomp file
+# Later step:
 docker run --security-opt "seccomp=$PIT_SECCOMP_PROFILE" IMAGE
 ```
 
@@ -205,7 +207,14 @@ services:
 
 Compose 2.38.2 fails when `PIT_SECCOMP_PROFILE` is not set. It prints a
 warning and then a panic text. It exits with code 2 and starts no container
-(bench run 47308322077). Run `pit undercut --seccomp file` first, in the same job.
+(bench run 47308322077). Run `pit undercut --seccomp file` first, in an earlier
+step of the same job.
+
+In GitHub Actions, pit writes the variables to `GITHUB_ENV`. They reach later
+steps only. Outside GitHub Actions, run `eval "$(pit undercut --seccomp file)"`
+to set them in your shell. When both commands share one `run:` step, the
+variables are empty. Then `docker run` gets `seccomp=` with no path, and Compose
+fails.
 
 The profile is a copy of the Docker default profile of the Docker server
 version, with one change. The six calls return 0 in place of the default
@@ -269,7 +278,9 @@ Exit codes: the exit code of the program, 127 when the program is not found,
 ##### pit undercut exec --seccomp
 
 ```sh
+# Earlier step (outside GitHub Actions: eval "$(pit undercut --seccomp file)"):
 pit undercut --seccomp file
+# Later step:
 go test -exec "pit undercut exec --seccomp --" ./...
 pit undercut exec --seccomp -- ./integration-tests
 ```
@@ -308,7 +319,8 @@ or `aarch64`. The last word is the mode.
 - Use the filter only on throwaway CI machines. See "Safety".
 
 Measured on `ubuntu-24.04` and `ubuntu-24.04-arm` in bench run 47412630087
-(`pitcrew-ci/bench`, `experiments/seccomp-exec`, n = 15 for each variant):
+(`pitcrew-ci/bench`, `experiments/seccomp-exec`, n = 15 for each variant). The
+run timed a Go prototype of the same filter, not `pit undercut exec --seccomp`:
 
 | Workload | Label | Without the filter | With the filter |
 | --- | --- | --- | --- |
@@ -327,10 +339,13 @@ Limits:
   `ubuntu-24.04-arm` used Firefox, and its sandbox did not run in full. On
   `ubuntu-24.04`, Chrome with its sandbox exited with 0 (run 47412630087).
 - The filter lists the native calls of x86_64 and aarch64 only. A program that
-  uses another architecture mode runs without the filter. On arm64, the call
-  `sync_file_range2` is not in the filter, and the container profile keeps
-  `sync_file_range2` and `arm_sync_file_range` allowed. A program that uses
-  them can still flush data. The bench did not measure this.
+  uses another architecture mode runs without the filter. This includes 32-bit
+  ARM programs. The calls `sync_file_range2` and `arm_sync_file_range` exist
+  only for 32-bit ARM and ppc64le programs. Native arm64 has no
+  `sync_file_range2`. Its number 84 is `sync_file_range`, and the filter stops
+  it. The container profile keeps the two calls allowed. A 32-bit ARM or
+  ppc64le program that uses them can still flush data. The bench did not
+  measure this.
 
 #### pit undercut stable-mtime
 
@@ -751,7 +766,7 @@ a failure with `--strict` or a failure of `export`, 2 for a usage error.
     | io_uring `fsync` | No on the host. In a container, `io_uring_setup` fails with EPERM. The Docker 28.0.4 default profile refuses it |
 
     The host rows came from a Python libseccomp wrapper with the same six
-    calls, not from the `pit` filter. The `pit` filter is not measured for them.
+    calls, not from the `pit` filter. The bench did not measure the `pit` filter for them.
 - Downloads are pinned by tag and checked against `SHA256SUMS`. If a sum
   does not match, pit deletes the file, never loads it, and writes an ERROR log record.
 - pit never writes `/etc/ld.so.preload`. It never records secrets, host

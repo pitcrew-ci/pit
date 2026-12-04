@@ -18,8 +18,8 @@
   on throwaway CI machines.
 - `pit undercut exec --seccomp -- COMMAND` runs COMMAND and its children under
   a seccomp filter with the same six calls. It needs the permit from
-  `pit undercut --seccomp file`. The bench measured it in run 47412630087
-  (n = 15). The 2,000 `fsync` calls in `go test` took 122 ms in place of
+  `pit undercut --seccomp file`. The bench measured a Go prototype of the same
+  filter in run 47412630087 (n = 15). The 2,000 `fsync` calls in `go test` took 122 ms in place of
   425 ms on `ubuntu-24.04` (-71 %). They took 151 ms in place of 1081 ms on
   `ubuntu-24.04-arm` (-86 %). `go build` and `npm ci` changed by -2.9 % to
   +0.8 %, which the run cannot tell from noise. In the mode `no_new_privs`,
