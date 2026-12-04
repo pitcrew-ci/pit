@@ -940,3 +940,14 @@ git commit -m "action: pit 0.4.0"
 - Result lines use the present pattern `pit undercut: stable_mtime skipped: ...` and not the bare `stable-mtime skipped: ...` of spec section 3.1. The words after the colon are the words of the spec.
 - `pit garage prepull` writes no record to the results file. The spec asks only for the log in the results folder. `pit summary` thus shows no prepull row.
 - `--time blob` is the default from the first version (the K1 result), so the spec sentence "The default mode is `fixed` until check K1 passes" has no code.
+
+## Coordinator rulings on open questions (2026-12-04)
+
+1. Worker life: tasks 5 and 8 test the next-step case. If the runner stops the worker, the action input changes to a two-step form; that is a new ruling, not a silent change.
+2. Prepull numbers: postgres and redis -24 %; mysql and elasticsearch -13 % (bench run 47377255656, n=15).
+3. Bench run id for the docs and CHANGELOG: 47377255656.
+4. The line format `pit undercut: stable_mtime ...` is accepted.
+5. No prepull row in `pit summary` for 0.4.0.
+6. Submodule files keep their times in blob mode; the docs state this limit.
+7. The release commit changes `## 0.3.2 (not released)` to the released header.
+8. pit work: branch feat/v040 in worktree /srv/work/pitcrew-pit-v040. Action work: branch feat/v040 in worktree /srv/work/pitcrew-action-v040.
