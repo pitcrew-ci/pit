@@ -127,8 +127,10 @@ pit undercut --profile fast --nosync skip --tmpfs /var/lib/postgresql/data:2g --
   removes the RAM disk. To remove it by hand, run `sudo umount DIR`, then
   `hdiutil detach DEVICE`.
 - `--hygiene` stops and masks background units such as `apt-daily.timer`.
-  On macOS, it stops Spotlight indexing (`sudo -n mdutil -i off VOLUME`) on each
-  volume where `mdutil -s -a` shows that indexing is on. This setting stays
+  On macOS, it stops Spotlight indexing (`sudo -n mdutil -i off VOLUME`) on `/`
+  and `/System/Volumes/Data` when `mdutil -s -a` shows that indexing is on.
+  pit leaves the other volumes, for example `/System/Volumes/Preboot`, as they
+  are, because they hold no project files. The result names them. This setting stays
   after a reboot. `pit undercut --revert` starts indexing again on these
   volumes only.
 - `--check-bin NAME` (repeat for more). Warns when the program is a static
@@ -190,7 +192,7 @@ Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tm
 
 - A unit must be in the list of `--hygiene`.
 - A macOS RAM disk must be a device of a `ram://` image in `hdiutil info`, with the recorded size, no partitions and the recorded HFS+ create date. It must be mounted on the recorded directory, or not mounted.
-- A macOS Spotlight volume must be in the output of `mdutil -s -a` with indexing off.
+- A macOS Spotlight volume must be in the output of `mdutil -s -a` with indexing off. When `sudo -n mdutil -i on VOLUME` exits with an error, revert reads `mdutil -s VOLUME` again, up to 3 times 1 s apart. When indexing is on, the result is `applied`.
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
 - A directory to remove must be a folder of the calling user that pit recorded as made by pit. It must have no mount and no file. The sudo probe `sudo -n true` must work, so a sudoers rule for `mount` only is not enough.

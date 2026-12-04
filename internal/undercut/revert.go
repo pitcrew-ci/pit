@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
@@ -388,10 +389,25 @@ func revertSpotlight(ctx context.Context, x Exec, vol string) Result {
 		return Result{a, "skipped", "Spotlight indexing is already on for " + vol}
 	}
 	if err := x.Run(ctx, "sudo", "-n", "mdutil", "-i", "on", vol); err != nil {
+		// mdutil can exit with an error and still start indexing (seen on
+		// macos-26 for /System/Volumes/Preboot). Read the state again.
+		for i := 0; i < spotlightRetries; i++ {
+			time.Sleep(spotlightWait)
+			out, err := x.Output(ctx, "mdutil", "-s", vol)
+			if err == nil && spotlightStates(string(out))[vol] {
+				return Result{a, "applied", "started Spotlight indexing on " + vol + " (mdutil gave an error, but indexing is on)"}
+			}
+		}
 		return Result{a, "failed", "could not start Spotlight indexing on " + vol}
 	}
 	return Result{a, "applied", "started Spotlight indexing on " + vol}
 }
+
+// After a failed mdutil -i on, revert reads the state spotlightRetries
+// times, spotlightWait apart. Tests change spotlightWait.
+const spotlightRetries = 3
+
+var spotlightWait = time.Second
 
 // revertRmdir removes a mount point that pit made. The manifest holds this
 // entry only for a folder that did not exist before pit made it. The entry

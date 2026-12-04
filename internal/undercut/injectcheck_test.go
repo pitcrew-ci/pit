@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
@@ -32,22 +33,31 @@ func TestHygieneMacOS(t *testing.T) {
 	mf := filepath.Join(t.TempDir(), ManifestName)
 	x := &fakeExec{outputs: map[string]string{"mdutil -s -a": mdutilAll}}
 	r := applyHygiene(context.Background(), x, "macos", mf)
-	if r != (Result{"hygiene", "applied", "stopped Spotlight indexing on /, /System/Volumes/Data, /System/Volumes/Preboot"}) {
+	// Preboot has indexing on, but pit leaves it as it is.
+	if r != (Result{"hygiene", "applied", "stopped Spotlight indexing on /, /System/Volumes/Data; left indexing on for /System/Volumes/Preboot (no project files)"}) {
 		t.Fatalf("enabled: %+v", r)
 	}
-	want := []string{"mdutil -s -a", "sudo -n true", "sudo -n mdutil -i off /", "sudo -n mdutil -i off /System/Volumes/Data", "sudo -n mdutil -i off /System/Volumes/Preboot"}
+	want := []string{"mdutil -s -a", "sudo -n true", "sudo -n mdutil -i off /", "sudo -n mdutil -i off /System/Volumes/Data"}
 	if !reflect.DeepEqual(x.calls, want) {
 		t.Fatalf("enabled: calls %v", x.calls)
 	}
-	wantCh := []Change{{Kind: "spotlight", Target: "/"}, {Kind: "spotlight", Target: "/System/Volumes/Data"}, {Kind: "spotlight", Target: "/System/Volumes/Preboot"}}
+	wantCh := []Change{{Kind: "spotlight", Target: "/"}, {Kind: "spotlight", Target: "/System/Volumes/Data"}}
 	if got := readChanges(t, mf); !reflect.DeepEqual(got, wantCh) {
 		t.Fatalf("manifest %+v", got)
 	}
 
 	x = &fakeExec{outputs: map[string]string{"mdutil -s -a": "/:\n\tIndexing disabled.\n"}}
 	r = applyHygiene(context.Background(), x, "macos", filepath.Join(t.TempDir(), "m"))
-	if r != (Result{"hygiene", "applied", "Spotlight indexing is off"}) || len(x.calls) != 1 {
+	if r != (Result{"hygiene", "applied", "Spotlight indexing is off on / and /System/Volumes/Data"}) || len(x.calls) != 1 {
 		t.Fatalf("disabled: %+v, calls %v", r, x.calls)
+	}
+
+	// Only other volumes have indexing on: no sudo call, no entry.
+	mf = filepath.Join(t.TempDir(), ManifestName)
+	x = &fakeExec{outputs: map[string]string{"mdutil -s -a": "/:\n\tIndexing disabled.\n/System/Volumes/Data:\n\tIndexing disabled.\n/System/Volumes/Preboot:\n\tIndexing enabled. \n/System/Volumes/VM:\n\tIndexing enabled. \n"}}
+	r = applyHygiene(context.Background(), x, "macos", mf)
+	if r != (Result{"hygiene", "applied", "Spotlight indexing is off on / and /System/Volumes/Data; left indexing on for /System/Volumes/Preboot, /System/Volumes/VM (no project files)"}) || len(x.calls) != 1 || len(readChanges(t, mf)) != 0 {
+		t.Fatalf("others only: %+v, calls %v", r, x.calls)
 	}
 
 	mf = filepath.Join(t.TempDir(), ManifestName)
@@ -96,6 +106,42 @@ func TestRevertSpotlight(t *testing.T) {
 			}
 		})
 	}
+	// mdutil -i on exits with an error, but indexing is on: applied.
+	spotlightWait = 0
+	t.Cleanup(func() { spotlightWait = time.Second })
+	on := "/System/Volumes/Preboot:\n\tIndexing enabled. \n"
+	offPreboot := "/System/Volumes/Preboot:\n\tIndexing disabled.\n"
+	for _, c := range []struct {
+		name, state, result string
+		reads               int
+	}{
+		{"error, then on", on, "applied", 1},
+		{"error, stays off", offPreboot, "failed", 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			setup(t, false)
+			writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"spotlight","target":"/System/Volumes/Preboot"}]}`, 0o600)
+			x := &fakeExec{outputs: map[string]string{"mdutil -s -a": offPreboot, "mdutil -s /System/Volumes/Preboot": c.state},
+				failOn: "sudo -n mdutil -i on"}
+			res, _ := Revert(context.Background(), ci.Context{}, "test", x)
+			if len(res) != 1 || res[0].Result != c.result {
+				t.Fatalf("results %+v", res)
+			}
+			reads := 0
+			for _, call := range x.calls {
+				if call == "mdutil -s /System/Volumes/Preboot" {
+					reads++
+				}
+			}
+			if reads != c.reads {
+				t.Fatalf("reads %d, calls %v", reads, x.calls)
+			}
+			if kept := len(readChanges(t, stateManifest())) == 1; kept != (c.result == "failed") {
+				t.Fatalf("entry kept = %v", kept)
+			}
+		})
+	}
+
 	// A failed command keeps the entry.
 	setup(t, false)
 	writeManifestFile(t, stateManifest(), `{"version":1,"changes":[{"kind":"spotlight","target":"/"}]}`, 0o600)
