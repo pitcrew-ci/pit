@@ -155,11 +155,23 @@ pit garage preset postgres --version 17 --format services
 pit garage apply postgres
 ```
 
-Formats: `docker-args`, `compose`, `env`, `services`. The `services` format
+Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`, `brew`. The `services` format
 prints a GitHub `services:` entry with a `command` key (`--no-command` for
 GitHub Enterprise Server). `pit garage apply` sets the server flags in a
 running container: postgres, mysql, mariadb, redis and valkey. Presets: postgres, mysql,
 mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
+
+Three formats do not need Docker:
+
+- `args`: the server arguments on one line, for example
+  `postgres -D data $(pit garage preset postgres --format args)`.
+- `conf`: lines for the config file of the service (`postgresql.conf`,
+  `my.cnf`, `redis.conf`).
+- `brew` (macOS): a Bash script that installs the Homebrew formula, writes the
+  config lines and starts the service. It exists for postgres, mysql, mariadb,
+  redis and valkey. `--version` selects the formula version, for example
+  `postgresql@16`. Set `PIT_GARAGE_DATA` to choose the data folder. The script
+  does not insert the no-sync library.
 
 ### pit garage pg-template
 

@@ -1,0 +1,12 @@
+{{/* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{template "head" .}}
+mkdir -p "$DATA"
+"$BIN/{{.Server}}" --save "" --appendonly no --daemonize yes --dir "$DATA" --logfile "$DATA.log"
+for _ in $(seq 1 30); do
+  if "$BIN/{{.Cli}}" ping >/dev/null 2>&1; then
+    exit 0
+  fi
+  sleep 1
+done
+echo "pit garage: {{.Server}} did not start in 30 s" >&2
+exit 1

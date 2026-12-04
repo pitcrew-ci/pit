@@ -3,6 +3,9 @@
 package garage
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -96,5 +99,113 @@ func TestJavaOptsVariable(t *testing.T) {
 	es, _ := Get("elasticsearch", "")
 	if es.Env["ES_JAVA_OPTS"] != os.Env["OPENSEARCH_JAVA_OPTS"] {
 		t.Fatal("elasticsearch keeps ES_JAVA_OPTS with the same value")
+	}
+}
+
+func TestFormatArgs(t *testing.T) {
+	p, _ := Get("postgres", "")
+	out, err := Format(p, "args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "-c fsync=off") || strings.Contains(out, "postgres") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("%q", out)
+	}
+	r, _ := Get("redis", "")
+	if out, _ := Format(r, "args"); out != "--save '' --appendonly no\n" {
+		t.Fatalf("redis: %q", out)
+	}
+}
+
+func TestFormatConf(t *testing.T) {
+	for name, want := range map[string]string{"postgres": "\nfsync = off\n", "redis": "\nsave \"\"\n", "mysql": "\n[mysqld]\n", "mongodb": "      cacheSizeGB: 0.5\n"} {
+		p, _ := Get(name, "")
+		out, err := Format(p, "conf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(out, "# ") || !strings.Contains(out, "# "+CINote+"\n") || !strings.Contains(out, want) {
+			t.Fatalf("%s: %q", name, out)
+		}
+	}
+	for _, n := range Names() {
+		p, _ := Get(n, "")
+		if _, err := Format(p, "conf"); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+}
+
+func TestFormatBrewPostgres(t *testing.T) {
+	p, _ := Get("postgres", "")
+	out, err := Format(p, "brew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"#!/bin/bash\n", "set -euo pipefail\n", "brew install postgresql@17\n", "initdb\" --no-sync", "\nfsync = off\n", "pg_ctl\"", `DATA="${PIT_GARAGE_DATA:-${RUNNER_TEMP:-/tmp}/pit-postgres}"`} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in:\n%s", w, out)
+		}
+	}
+	if !strings.HasPrefix(out, "#!/bin/bash\n") {
+		t.Error("no #!/bin/bash line first")
+	}
+	p, _ = Get("postgres", "16")
+	out, _ = Format(p, "brew")
+	if !strings.Contains(out, "brew install postgresql@16\n") || strings.Contains(out, "@17") {
+		t.Fatalf("version 16:\n%s", out)
+	}
+}
+
+func TestFormatBrewUnknown(t *testing.T) {
+	p, _ := Get("mongodb", "")
+	_, err := Format(p, "brew")
+	if err == nil || err.Error() != `preset "mongodb" has no brew format; use --format args or --format conf` {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestBrewScriptsParse(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	n := 0
+	for _, name := range Names() {
+		p, _ := Get(name, "")
+		if p.Brew == nil {
+			continue
+		}
+		n++
+		out, err := Format(p, "brew")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(out, "DYLD_") {
+			t.Errorf("%s: the script holds DYLD_", name)
+		}
+		f := filepath.Join(t.TempDir(), name+".sh")
+		os.WriteFile(f, []byte(out), 0o644)
+		if b, err := exec.Command(bash, "-n", f).CombinedOutput(); err != nil {
+			t.Errorf("%s: bash -n: %v\n%s\n%s", name, err, b, out)
+		}
+	}
+	if n != 5 {
+		t.Fatalf("%d presets with brew, want 5", n)
+	}
+}
+
+func TestOldFormatsUnchanged(t *testing.T) {
+	// The text of the code before the new formats.
+	want := map[string]string{
+		"docker-args": "--tmpfs /var/lib/postgresql -e POSTGRES_INITDB_ARGS=--no-sync postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=2GB -c checkpoint_timeout=30min -c random_page_cost=1.1\n",
+		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=2GB\n            - -c\n            - checkpoint_timeout=30min\n            - -c\n            - random_page_cost=1.1\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
+		"env":         "POSTGRES_INITDB_ARGS=--no-sync\n",
+	}
+	p, _ := Get("postgres", "")
+	for f, w := range want {
+		if got, _ := Format(p, f); got != w {
+			t.Errorf("%s:\n%q\nwant\n%q", f, got, w)
+		}
 	}
 }

@@ -63,8 +63,8 @@ func newGarageCmd(version string) *cobra.Command {
 			return nil
 		},
 	}
-	p.Flags().StringVar(&tag, "version", "", "image tag")
-	p.Flags().StringVar(&format, "format", "docker-args", "docker-args, compose, env or services")
+	p.Flags().StringVar(&tag, "version", "", "image tag or formula version")
+	p.Flags().StringVar(&format, "format", "docker-args", "docker-args, compose, env, services, args, conf or brew")
 	p.Flags().StringVar(&tmpfsSize, "tmpfs-size", garage.DefaultTmpfsSize, "tmpfs size in the services format, for example 1g")
 	p.Flags().BoolVar(&noTmpfs, "no-tmpfs", false, "services format: do not add a tmpfs")
 	p.Flags().IntVar(&hostPort, "host-port", 0, "services format: host port (default: the port of the container)")
