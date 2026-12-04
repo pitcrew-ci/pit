@@ -52,7 +52,6 @@ opensearch:
   image: opensearchproject/opensearch
   env:
     discovery.type: "single-node"
-    ingest.geoip.downloader.enabled: "false"
     OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m -XX:TieredStopAtLevel=1"
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
