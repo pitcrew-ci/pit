@@ -58,8 +58,25 @@ On macOS, pit makes these changes:
    so the programs that the program starts do not get it. A forked child
    keeps it.
 
-The speed gain on macOS is not measured yet. The benchmark workflow
-(`macos-bench.yml`) can run only after the merge to the default branch.
+Measured on GitHub-hosted runners on 2026-12-04 with `macos-bench.yml`
+(10 runs of each case, the cases in alternating order, p50 values).
+Runs: 47249374625 (`macos-15`, arm64), 47249379129 (`macos-26`, arm64),
+47249384326 (`macos-15-intel`).
+
+| Workload | Without pit | With pit | macos-15 | macos-26 | macos-15-intel |
+| --- | --- | --- | ---: | ---: | ---: |
+| Go, 1000 files with `Sync` | plain | `pit undercut exec` | 1280 → 193 ms | 1353 → 221 ms | 4260 → 568 ms |
+| SQLite, 1000 inserts, `fullfsync=ON` | plain | `pit undercut exec` | 3064 → 480 ms | 3511 → 459 ms | 10312 → 927 ms |
+| SQLite, 1000 inserts | plain | `pit undercut exec` | 762 → 388 ms | 700 → 490 ms | 1646 → 921 ms |
+| PostgreSQL, initdb + `pgbench -i -s 10` | default | `garage` conf | 3105 → 1896 ms | 3500 → 1964 ms | 7661 → 3773 ms |
+| PostgreSQL, `pgbench -T 20` | default | `garage` conf | 2281 → 3474 tps | 2056 → 3142 tps | 645 → 886 tps |
+| fio, 256 MiB random write, fsync each 32 | `RUNNER_TEMP` | RAM disk (HFS+) | 5754 → 2285 ms | 11436 → 3714 ms | 27856 → 3481 ms |
+
+The RAM disk alone gave a small change for PostgreSQL (for example
+3105 → 3052 ms on `macos-15`). The garage settings gave most of the gain.
+`sudo mdutil` for each volume took 0.4 s to 1.7 s, one run each. The p95
+values are in the job logs. These numbers come from one day; the bench
+campaign repeats them on other days.
 
 ## Commands
 
