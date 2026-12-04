@@ -445,3 +445,60 @@ func TestHealthStartInterval(t *testing.T) {
 		}
 	}
 }
+
+// OpenSearch 2.19 refuses ingest.geoip.downloader.* with "unknown setting".
+func TestOpenSearchNoGeoIPDownloader(t *testing.T) {
+	p, _ := Get("opensearch", "")
+	for _, l := range p.Conf {
+		if strings.HasPrefix(strings.TrimSpace(l), "ingest.geoip.downloader") {
+			t.Errorf("conf: %q", l)
+		}
+	}
+	for k := range p.Env {
+		if strings.HasPrefix(k, "ingest.geoip.downloader") {
+			t.Errorf("env: %q", k)
+		}
+	}
+}
+
+// The conf format of a search engine holds every setting that the env sets.
+// A container that starts from the conf file alone must start too.
+func TestSearchConfMirrorsEnv(t *testing.T) {
+	extra := map[string][]string{
+		"elasticsearch": {"xpack.security.enabled: false"},
+		// DISABLE_SECURITY_PLUGIN=true sets this setting in the image.
+		"opensearch": {"plugins.security.disabled: true"},
+	}
+	for _, n := range []string{"elasticsearch", "opensearch"} {
+		p, _ := Get(n, "")
+		conf := map[string]bool{}
+		for _, l := range p.Conf {
+			conf[l] = true
+		}
+		for k, v := range p.Env {
+			if strings.Contains(k, ".") && !conf[k+": "+v] {
+				t.Errorf("%s conf: no %q", n, k+": "+v)
+			}
+		}
+		for _, l := range extra[n] {
+			if !conf[l] {
+				t.Errorf("%s conf: no %q", n, l)
+			}
+		}
+	}
+}
+
+// --db-user sets POSTGRES_USER in the env format too.
+func TestEnvFormatDBUser(t *testing.T) {
+	p, _ := Get("postgres", "")
+	out, err := FormatWith(p, "env", FormatOptions{DBUser: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "POSTGRES_USER=app\n") {
+		t.Fatalf("no POSTGRES_USER: %s", out)
+	}
+	if out, _ := Format(p, "env"); strings.Contains(out, "POSTGRES_USER") {
+		t.Fatalf("POSTGRES_USER without --db-user: %s", out)
+	}
+}

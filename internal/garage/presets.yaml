@@ -113,7 +113,7 @@ elasticsearch:
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
     - "The host needs vm.max_map_count>=262144."
-  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false"]
+  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false", "xpack.security.enabled: false"]
 opensearch:
   health:
     cmd: "curl -fs http://localhost:9200/_cluster/health"
@@ -126,4 +126,5 @@ opensearch:
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
     - "The host needs vm.max_map_count>=262144."
-  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false"]
+  # OpenSearch 2.19 refuses ingest.geoip.downloader.enabled ("unknown setting").
+  conf: ["discovery.type: single-node", "plugins.security.disabled: true"]

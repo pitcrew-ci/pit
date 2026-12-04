@@ -121,6 +121,10 @@ func TestPostgresRestartWaitsForReady(t *testing.T) {
 	if !f.has("restart | -- | c1") || ready != 3 {
 		t.Fatalf("ready=%d calls=%v", ready, f.calls)
 	}
+	// The socket form can answer while the server is not ready for TCP.
+	if !f.has("exec | -- | c1 | pg_isready | -U | postgres | -h | 127.0.0.1") {
+		t.Fatalf("ready=%d calls=%v", ready, f.calls)
+	}
 	m := byName(res)
 	if m["wal_level"].Result != Applied || m["wal_level"].Reason != "restart" || m["fsync"].Reason != "reload" {
 		t.Fatalf("%v", res)

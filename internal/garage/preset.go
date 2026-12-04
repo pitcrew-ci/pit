@@ -267,8 +267,8 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 		return strings.Join(parts, " ") + "\n", nil
 	case "env":
 		var sb strings.Builder
-		for _, k := range sortedKeys(p.Env) {
-			sb.WriteString(k + "=" + p.Env[k] + "\n")
+		for _, k := range sortedKeys(env) {
+			sb.WriteString(k + "=" + env[k] + "\n")
 		}
 		return sb.String(), nil
 	case "compose":
