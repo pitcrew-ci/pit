@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (not released)
+## 0.4.0
 
 ### Features
 
@@ -21,7 +21,7 @@
   `docker compose up --wait` fell by 24 % and by 13 %. A `services:` entry
   gets no gain.
 
-## 0.3.2 (not released)
+## 0.3.2
 
 ### Fixes
 

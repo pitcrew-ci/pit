@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27 (cobra, `golang.org/x/sys/unix`), Bash for the end-to-end script, TypeScript with vitest for the action.
 
-**Spec:** `docs/superpowers/specs/2026-12-04-x3-keep-integration-design.md`, sections 3.1 (item 1), 4.2 (item 8), 8, 10 and "Coordinator rulings". The measured prototypes are in the bench repository: `experiments/keep-checks/mtime-blob.py`, `k1-stable-mtime.sh`, `k8-prepull.sh`, `k8-prepull-check.sh` (local copy: `/srv/work/pitcrew-bench-x4`).
+**Spec:** `docs/superpowers/specs/2026-12-04-x3-keep-integration-design.md`, sections 3.1 (item 1), 4.2 (item 8), 8, 10 and "Coordinator rulings". The measured prototypes are in the bench repository: `experiments/keep-checks/mtime-blob.py`, `k1-stable-mtime.sh`, `k8-prepull.sh`, `k8-prepull-check.sh`.
 
 ## Global Constraints
 
@@ -733,7 +733,7 @@ This task has no code. It is the stop between the pit work and the action work. 
 
 ### Task 7: Action inputs `stable-mtime` and `prepull` (action)
 
-Repository: `pitcrew-ci/action` (`/srv/work/pitcrew-action` is a read-only copy; work in a worktree that the coordinator gives). This task does not change the default pit version.
+Repository: `pitcrew-ci/action` (work in a worktree that the coordinator gives). This task does not change the default pit version.
 
 **Files:**
 - Modify: `action.yml`, `src/inputs.ts`, `src/run.ts`, `README.md`, `dist/` (rebuild)
@@ -950,4 +950,4 @@ git commit -m "action: pit 0.4.0"
 5. No prepull row in `pit summary` for 0.4.0.
 6. Submodule files keep their times in blob mode; the docs state this limit.
 7. The release commit changes `## 0.3.2 (not released)` to the released header.
-8. pit work: branch feat/v040 in worktree /srv/work/pitcrew-pit-v040. Action work: branch feat/v040 in worktree /srv/work/pitcrew-action-v040.
+8. pit work: branch feat/v040. Action work: branch feat/v040.
