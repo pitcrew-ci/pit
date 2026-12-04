@@ -75,18 +75,13 @@ jobs:
           set -euo pipefail
           mkdir bin
           tar -xzf "dist/pit_${VERSION}_linux_amd64.tar.gz" -C bin pit
-          # Images without a latest tag need a version.
-          pin() {
-            case "$1" in
-              elasticsearch) echo "8.17.0" ;;
-              opensearch) echo "2.19.0" ;;
-            esac
-          }
+          # No version pins: the check uses the default image of each
+          # preset. An image without a latest tag has a default tag in pit.
           : > entries.jsonl
           for name in $(bin/pit garage list); do
             # A preset without the services format is not part of this check.
             if bin/pit garage preset "$name" --format services > /dev/null 2>&1; then
-              jq -nc --arg name "$name" --arg version "$(pin "$name")" '{name: $name, version: $version}' >> entries.jsonl
+              jq -nc --arg name "$name" --arg version "" '{name: $name, version: $version}' >> entries.jsonl
             fi
           done
           test -s entries.jsonl
@@ -276,6 +271,15 @@ jobs:
           print(subprocess.run(["docker", "logs", "--tail", "100", name], capture_output=True, text=True, check=False).stdout)
           sys.exit(1)
           '
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: src
+      - name: Start the docker-args and compose formats and wait for healthy
+        run: |
+          set -euo pipefail
+          docker rm -f "smoke-$PRESET" > /dev/null
+          bash src/scripts/preset-e2e.sh "$PWD/bin/pit" "$PRESET" "$PRESET_VERSION"
       - name: Show the container log and remove the container
         if: always()
         run: |
