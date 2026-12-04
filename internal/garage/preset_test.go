@@ -199,7 +199,7 @@ func TestPostgresFormatsGolden(t *testing.T) {
 	// The full text of three formats.
 	want := map[string]string{
 		"docker-args": "--tmpfs /var/lib/postgresql -e POSTGRES_INITDB_ARGS=--no-sync -e POSTGRES_PASSWORD=postgres postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=512MB -c checkpoint_timeout=30min\n",
-		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n            POSTGRES_PASSWORD: postgres\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
+		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n            POSTGRES_PASSWORD: postgres\n        healthcheck:\n            interval: 2s\n            retries: 30\n            test:\n                - CMD-SHELL\n                - pg_isready -U postgres\n            timeout: 5s\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
 		"env":         "POSTGRES_INITDB_ARGS=--no-sync\nPOSTGRES_PASSWORD=postgres\n",
 	}
 	p, _ := Get("postgres", "")
@@ -275,5 +275,91 @@ func TestStartEnvInEveryFormat(t *testing.T) {
 				t.Errorf("%s compose: no %s=%s", n, k, v)
 			}
 		}
+	}
+}
+
+type composeHealth struct {
+	Services map[string]struct {
+		Environment map[string]string `yaml:"environment"`
+		Healthcheck map[string]any    `yaml:"healthcheck"`
+	} `yaml:"services"`
+}
+
+func compose(t *testing.T, name string, o FormatOptions) (string, composeHealth) {
+	t.Helper()
+	p, err := Get(name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := FormatWith(p, "compose", o)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	var c composeHealth
+	if err := yaml.Unmarshal([]byte(out), &c); err != nil {
+		t.Fatalf("%s: %v\n%s", name, err, out)
+	}
+	return out, c
+}
+
+// The compose format has a healthcheck key with the command of the
+// services format, so docker compose up --wait has a status to wait for.
+func TestComposeHealthcheck(t *testing.T) {
+	for _, n := range Names() {
+		p, _ := Get(n, "")
+		cmd := HealthCmd(p, "")
+		if cmd == "" {
+			t.Fatalf("%s: no health command", n)
+		}
+		_, d := services(t, n, "", ServicesOptions{})
+		if !strings.Contains(d.Services[n].Options, "--health-cmd "+optArg(cmd)+" ") {
+			t.Errorf("%s: services has another command: %s", n, d.Services[n].Options)
+		}
+		out, c := compose(t, n, FormatOptions{})
+		h := c.Services[n].Healthcheck
+		test, _ := h["test"].([]any)
+		if len(test) != 2 || test[0] != "CMD-SHELL" || test[1] != cmd {
+			t.Errorf("%s: test %v\n%s", n, h["test"], out)
+		}
+		if h["interval"] != "2s" || h["timeout"] != "5s" || h["retries"] != 30 {
+			t.Errorf("%s: healthcheck %v", n, h)
+		}
+	}
+}
+
+// docker-args has no health options by default: the shell splits the
+// output of $(...) at each space. --health adds them for eval.
+func TestDockerArgsHealth(t *testing.T) {
+	for _, n := range Names() {
+		p, _ := Get(n, "")
+		plain, _ := Format(p, "docker-args")
+		if strings.Contains(plain, "--health") {
+			t.Errorf("%s: health options without --health: %s", n, plain)
+		}
+		out, err := FormatWith(p, "docker-args", FormatOptions{Health: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "--health-cmd " + quote(HealthCmd(p, "")) + " --health-interval 2s --health-timeout 5s --health-retries 30"
+		i := strings.Index(out, want)
+		if i < 0 || i > strings.Index(out, " "+quote(p.Image)) {
+			t.Errorf("%s: no %q before the image in %s", n, want, out)
+		}
+	}
+}
+
+func TestDBUserInComposeAndDockerArgs(t *testing.T) {
+	_, c := compose(t, "postgres", FormatOptions{DBUser: "app"})
+	s := c.Services["postgres"]
+	if s.Environment["POSTGRES_USER"] != "app" || !strings.Contains(s.Healthcheck["test"].([]any)[1].(string), "-U app") {
+		t.Fatalf("%+v", s)
+	}
+	p, _ := Get("postgres", "")
+	out, _ := FormatWith(p, "docker-args", FormatOptions{Health: true, DBUser: "app"})
+	if !strings.Contains(out, "-e POSTGRES_USER=app ") || !strings.Contains(out, "-U app") {
+		t.Fatal(out)
+	}
+	if _, err := FormatWith(p, "compose", FormatOptions{DBUser: "a b"}); err == nil {
+		t.Fatal("bad user accepted")
 	}
 }

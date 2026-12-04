@@ -341,3 +341,36 @@ func TestGaragePresetWarnsOnIgnoredFlags(t *testing.T) {
 		t.Fatal(errb.String())
 	}
 }
+
+func garagePreset(t *testing.T, args ...string) (string, string) {
+	t.Helper()
+	root := NewRoot("test")
+	var out, errb bytes.Buffer
+	root.SetArgs(append([]string{"garage", "preset"}, args...))
+	root.SetOut(&out)
+	root.SetErr(&errb)
+	if err := root.Execute(); err != nil {
+		t.Fatalf("%v: %v", args, err)
+	}
+	return out.String(), errb.String()
+}
+
+func TestGaragePresetHealthFlags(t *testing.T) {
+	out, errs := garagePreset(t, "postgres", "--health", "--db-user", "app")
+	if !strings.Contains(out, "--health-cmd ") || !strings.Contains(out, "-e POSTGRES_USER=app") || strings.Contains(errs, "no effect") {
+		t.Fatalf("out %q err %q", out, errs)
+	}
+	out, errs = garagePreset(t, "postgres", "--format", "compose", "--health", "--db-user", "app")
+	if !strings.Contains(out, "healthcheck:") || !strings.Contains(out, "-U app") ||
+		!strings.Contains(errs, "--health has no effect in the compose format") || strings.Contains(errs, "--db-user has no effect") {
+		t.Fatalf("out %q err %q", out, errs)
+	}
+	_, errs = garagePreset(t, "postgres", "--format", "args", "--db-user", "app")
+	if !strings.Contains(errs, "--db-user has no effect in the args format") {
+		t.Fatal(errs)
+	}
+	_, errs = garagePreset(t, "redis", "--format", "compose", "--db-user", "app")
+	if !strings.Contains(errs, "--db-user has no effect for redis") {
+		t.Fatal(errs)
+	}
+}

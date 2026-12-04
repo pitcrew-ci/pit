@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -42,8 +43,65 @@ type Preset struct {
 	// Brew is the Homebrew form of the service (macOS). It is nil when the
 	// preset has no brew format.
 	Brew *Brew `yaml:"brew"`
+	// Health is the Docker health check of the preset.
+	Health Health `yaml:"health"`
 	// Version is the version that Get got. It selects the formula version.
 	Version string `yaml:"-"`
+}
+
+// Health is the Docker health check of a preset. The interval, the timeout
+// and the retries are the same for each preset.
+type Health struct {
+	Cmd string `yaml:"cmd"` // runs in a shell in the container
+}
+
+// The health values of every preset.
+const (
+	HealthInterval = "2s"
+	HealthTimeout  = "5s"
+	HealthRetries  = 30
+)
+
+// FormatOptions are the settings for the formats that start a container.
+type FormatOptions struct {
+	// Health adds the health options to the docker-args format. The
+	// output then holds a shell command in quotes and needs eval.
+	Health bool
+	// DBUser is the PostgreSQL user; empty means postgres.
+	DBUser string
+}
+
+// HealthCmd returns the health command of a preset. For postgres, a
+// non-empty user replaces the default user postgres.
+func HealthCmd(p Preset, user string) string {
+	if p.Name == "postgres" && user != "" && user != "postgres" {
+		return strings.Replace(p.Health.Cmd, "-U postgres", "-U "+user, 1)
+	}
+	return p.Health.Cmd
+}
+
+// checkUser returns the PostgreSQL user, or an error for an invalid name.
+func checkUser(u string) (string, error) {
+	if u == "" {
+		return "postgres", nil
+	}
+	if !dbUserRe.MatchString(u) {
+		return "", fmt.Errorf("invalid db user %q", u)
+	}
+	return u, nil
+}
+
+// startEnv returns the env of the container. A postgres user other than
+// postgres adds POSTGRES_USER.
+func startEnv(p Preset, user string) map[string]string {
+	env := map[string]string{}
+	for k, v := range p.Env {
+		env[k] = v
+	}
+	if p.Name == "postgres" && user != "postgres" {
+		env["POSTGRES_USER"] = user
+	}
+	return env
 }
 
 // Brew is the Homebrew form of a preset.
@@ -124,8 +182,19 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // Format renders a preset as docker-args, compose, env, services, args,
-// conf or brew.
+// conf or brew, with the default options.
 func Format(p Preset, format string) (string, error) {
+	return FormatWith(p, format, FormatOptions{})
+}
+
+// FormatWith renders a preset in a format with options. The options apply
+// to the docker-args and compose formats.
+func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
+	user, err := checkUser(o.DBUser)
+	if err != nil {
+		return "", err
+	}
+	env := startEnv(p, user)
 	switch format {
 	case "args":
 		parts := make([]string, 0, len(p.Args))
@@ -152,8 +221,13 @@ func Format(p Preset, format string) (string, error) {
 		for _, t := range TmpfsDirs(p) {
 			parts = append(parts, "--tmpfs", quote(t))
 		}
-		for _, k := range sortedKeys(p.Env) {
-			parts = append(parts, "-e", quote(k+"="+p.Env[k]))
+		for _, k := range sortedKeys(env) {
+			parts = append(parts, "-e", quote(k+"="+env[k]))
+		}
+		if o.Health && p.Health.Cmd != "" {
+			parts = append(parts, "--health-cmd", quote(HealthCmd(p, user)),
+				"--health-interval", HealthInterval, "--health-timeout", HealthTimeout,
+				"--health-retries", strconv.Itoa(HealthRetries))
 		}
 		parts = append(parts, quote(p.Image))
 		for _, a := range p.Args {
@@ -171,11 +245,19 @@ func Format(p Preset, format string) (string, error) {
 		if len(p.Args) > 0 {
 			svc["command"] = p.Args
 		}
-		if len(p.Env) > 0 {
-			svc["environment"] = p.Env
+		if len(env) > 0 {
+			svc["environment"] = env
 		}
 		if d := TmpfsDirs(p); len(d) > 0 {
 			svc["tmpfs"] = d
+		}
+		if p.Health.Cmd != "" {
+			svc["healthcheck"] = map[string]any{
+				"test":     []string{"CMD-SHELL", HealthCmd(p, user)},
+				"interval": HealthInterval,
+				"timeout":  HealthTimeout,
+				"retries":  HealthRetries,
+			}
 		}
 		data, err := yaml.Marshal(map[string]any{"services": map[string]any{p.Name: svc}})
 		if err != nil {
@@ -188,7 +270,7 @@ func Format(p Preset, format string) (string, error) {
 		sb.Write(data)
 		return sb.String(), nil
 	case "services":
-		return Services(p, ServicesOptions{})
+		return Services(p, ServicesOptions{DBUser: o.DBUser})
 	}
 	return "", fmt.Errorf("unknown format %q (use docker-args, compose, env, services, args, conf or brew)", format)
 }

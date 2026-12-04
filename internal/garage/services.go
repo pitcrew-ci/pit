@@ -37,21 +37,20 @@ var dbUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 // serviceSpec holds the facts that a services entry needs and that the
 // preset file does not hold.
 type serviceSpec struct {
-	Port   int
-	Health string // docker health command
+	Port int
 	// Apply is true when pit garage apply supports the service.
 	Apply bool
 }
 
 var serviceSpecs = map[string]serviceSpec{
-	"postgres":      {Port: 5432, Health: "pg_isready -U postgres", Apply: true},
-	"mysql":         {Port: 3306, Health: "mysqladmin ping -h 127.0.0.1 --silent", Apply: true},
-	"mariadb":       {Port: 3306, Health: "healthcheck.sh --connect --innodb_initialized", Apply: true},
-	"redis":         {Port: 6379, Health: "redis-cli ping", Apply: true},
-	"valkey":        {Port: 6379, Health: "valkey-cli ping", Apply: true},
-	"mongodb":       {Port: 27017, Health: "mongosh --quiet --eval 'db.hello().ok'"},
-	"elasticsearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health"},
-	"opensearch":    {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health"},
+	"postgres":      {Port: 5432, Apply: true},
+	"mysql":         {Port: 3306, Apply: true},
+	"mariadb":       {Port: 3306, Apply: true},
+	"redis":         {Port: 6379, Apply: true},
+	"valkey":        {Port: 6379, Apply: true},
+	"mongodb":       {Port: 27017},
+	"elasticsearch": {Port: 9200},
+	"opensearch":    {Port: 9200},
 }
 
 // SupportsApply reports whether pit garage apply handles the preset.
@@ -120,20 +119,14 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	if !tmpfsSizeRe.MatchString(size) {
 		return "", fmt.Errorf("invalid tmpfs size %q (use a number with k, m or g, for example 1g)", size)
 	}
-	user := o.DBUser
-	if user == "" {
-		user = "postgres"
-	}
-	if !dbUserRe.MatchString(user) {
-		return "", fmt.Errorf("invalid db user %q", o.DBUser)
+	user, err := checkUser(o.DBUser)
+	if err != nil {
+		return "", err
 	}
 	if o.HostPort < 0 || o.HostPort > 65535 {
 		return "", fmt.Errorf("invalid host port %d", o.HostPort)
 	}
-	health := spec.Health
-	if p.Name == "postgres" {
-		health = "pg_isready -U " + user
-	}
+	health := HealthCmd(p, user)
 	var sb strings.Builder
 	for _, n := range p.Notes {
 		sb.WriteString("# " + n + "\n")
@@ -150,13 +143,7 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 			sb.WriteString("# pit garage apply does not support " + p.Name + ". Use the docker-args or compose format.\n")
 		}
 	}
-	env := map[string]string{}
-	for k, v := range p.Env {
-		env[k] = v
-	}
-	if p.Name == "postgres" && user != "postgres" {
-		env["POSTGRES_USER"] = user
-	}
+	env := startEnv(p, user)
 	img, err := scalar(p.Image)
 	if err != nil {
 		return "", err

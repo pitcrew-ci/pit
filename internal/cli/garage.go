@@ -26,7 +26,7 @@ func newGarageCmd(version string) *cobra.Command {
 		},
 	})
 	var tag, format, tmpfsSize string
-	var noTmpfs, noPorts, noCommand bool
+	var noTmpfs, noPorts, noCommand, health bool
 	var hostPort int
 	var dbUser string
 	p := &cobra.Command{
@@ -38,20 +38,19 @@ func newGarageCmd(version string) *cobra.Command {
 			if err != nil {
 				return usageErr(err)
 			}
-			if format != "services" {
-				for _, f := range []string{"tmpfs-size", "no-tmpfs", "host-port", "no-ports", "db-user", "no-command"} {
-					if cmd.Flags().Changed(f) {
-						fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: --%s has no effect in the %s format\n", f, format)
-					}
+			for _, f := range ignoredPresetFlags(format) {
+				if cmd.Flags().Changed(f) {
+					fmt.Fprintf(cmd.ErrOrStderr(), "pit garage: --%s has no effect in the %s format\n", f, format)
 				}
-			} else if cmd.Flags().Changed("db-user") && pr.Name != "postgres" {
+			}
+			if cmd.Flags().Changed("db-user") && pr.Name != "postgres" && containerFormat(format) {
 				fmt.Fprintln(cmd.ErrOrStderr(), "pit garage: --db-user has no effect for "+pr.Name)
 			}
 			var out string
 			if format == "services" {
 				out, err = garage.Services(pr, garage.ServicesOptions{TmpfsSize: tmpfsSize, NoTmpfs: noTmpfs, HostPort: hostPort, NoPorts: noPorts, DBUser: dbUser, NoCommand: noCommand})
 			} else {
-				out, err = garage.Format(pr, format)
+				out, err = garage.FormatWith(pr, format, garage.FormatOptions{Health: health, DBUser: dbUser})
 			}
 			if err != nil {
 				return usageErr(err)
@@ -69,12 +68,38 @@ func newGarageCmd(version string) *cobra.Command {
 	p.Flags().BoolVar(&noTmpfs, "no-tmpfs", false, "services format: do not add a tmpfs")
 	p.Flags().IntVar(&hostPort, "host-port", 0, "services format: host port (default: the port of the container)")
 	p.Flags().BoolVar(&noPorts, "no-ports", false, "services format: leave out ports (for a job that runs in a container)")
-	p.Flags().StringVar(&dbUser, "db-user", "postgres", "services format, postgres: user for the health check")
+	p.Flags().StringVar(&dbUser, "db-user", "postgres", "postgres: the user for the health check and POSTGRES_USER (services, compose, docker-args, env)")
+	p.Flags().BoolVar(&health, "health", false, "docker-args format: add the health options (the output then needs eval)")
 	p.Flags().BoolVar(&noCommand, "no-command", false, "services format: leave out the command key (GitHub Enterprise Server); use pit garage apply")
 	g.AddCommand(p)
 	g.AddCommand(newGarageApplyCmd(version))
 	g.AddCommand(newPgTemplateCmd(version))
 	return g
+}
+
+// containerFormat reports whether a format holds the env of a container.
+func containerFormat(format string) bool {
+	switch format {
+	case "services", "compose", "docker-args", "env":
+		return true
+	}
+	return false
+}
+
+// ignoredPresetFlags returns the flags of pit garage preset that have no
+// effect in a format.
+func ignoredPresetFlags(format string) []string {
+	var out []string
+	if format != "services" {
+		out = append(out, "tmpfs-size", "no-tmpfs", "host-port", "no-ports", "no-command")
+	}
+	if !containerFormat(format) {
+		out = append(out, "db-user")
+	}
+	if format != "docker-args" {
+		out = append(out, "health")
+	}
+	return out
 }
 
 func newGarageApplyCmd(version string) *cobra.Command {
