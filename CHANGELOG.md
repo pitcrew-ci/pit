@@ -1,0 +1,53 @@
+# Changelog
+
+## 0.3.2 (not released)
+
+### Fixes
+
+- `pit garage preset postgres`: the health command is
+  `pg_isready -U USER -h 127.0.0.1` in every format. The socket form can report
+  "healthy" before the final server runs. In bench run 47308322077 on
+  `ubuntu-24.04-arm` with a 200 ms probe, 56 of 60 first queries after
+  "healthy" were refused with the socket form, and 0 of 60 with TCP.
+- `pit garage preset elasticsearch`: the image has the default tag `8.19.26`.
+  `docker.elastic.co` has no `latest` tag, so the image without a tag did not
+  pull. `--version` replaces the default tag.
+- The `docker-args`, `compose` and `env` formats have the variables that the
+  image needs to start. Before, only the `services` format had them
+  (`POSTGRES_PASSWORD`, the empty root password of mysql and mariadb,
+  `xpack.security.enabled=false`, `DISABLE_SECURITY_PLUGIN`).
+- The `conf` format of elasticsearch and opensearch has the security setting
+  that the env has (`xpack.security.enabled: false`,
+  `plugins.security.disabled: true`). The `conf` format of opensearch no
+  longer has `ingest.geoip.downloader.enabled`. OpenSearch 2.19 refuses that
+  setting.
+- `pit garage apply postgres` waits after a restart with
+  `pg_isready -h 127.0.0.1` (TCP), as the health check does.
+
+### Features
+
+- The `compose` format has a `healthcheck` key. The new flag `--health` adds the
+  health options to the `docker-args` format (use `eval`).
+- Health start period and start interval: postgres, redis and valkey 60s and
+  200ms, mongodb 60s and 500ms, mysql and mariadb 120s and 500ms.
+  elasticsearch and opensearch get none. The `services`, `compose` and
+  `docker-args --health` formats have them. They need Docker 25 or later
+  (API 1.44). `--no-start-interval` removes them.
+- Measured gain in a real job with `services:` (bench run 47308322077, wait
+  time of the "Initialize containers" step): mongodb -66 % to -68 %, mysql on x64
+  -58 %, postgres, redis and valkey 0 %. The runner reads the health status
+  after about 2 s, 6 s, 14 s and 30 s, so a service that is healthy before the
+  first read gets no gain. A container that never becomes healthy fails after
+  the start period plus about 60 s.
+- `--db-user` applies to the `services`, `compose`, `docker-args` and `env`
+  formats.
+- `pit telemetry`: the doctor finding `docker_api_old` (INFO) reports a Docker
+  server older than 25.0 (API 1.44). The hint is `--no-start-interval`.
+
+### CI
+
+- The `garage-e2e` job starts each preset from the `docker-args`, `compose`,
+  `services` and `conf` formats on `ubuntu-24.04` and `ubuntu-24.04-arm` and
+  waits for "healthy". The `conf` check mounts the config file and uses the
+  `env` format as the env file. The `release-smoke` workflow runs the same
+  check with the released binary, for releases from 0.3.2.

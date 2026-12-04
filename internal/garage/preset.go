@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -28,8 +29,11 @@ const CINote = "For CI only. Never use these settings in production."
 
 // Preset is one set of CI settings for a service.
 type Preset struct {
-	Name  string            `yaml:"-"`
-	Image string            `yaml:"image"`
+	Name  string `yaml:"-"`
+	Image string `yaml:"image"`
+	// Tag is the default image tag. It is empty for an image with a
+	// usable latest tag. --version replaces it.
+	Tag   string            `yaml:"tag"`
 	Args  []string          `yaml:"args"`
 	Env   map[string]string `yaml:"env"`
 	Tmpfs []string          `yaml:"tmpfs"`
@@ -39,8 +43,96 @@ type Preset struct {
 	// Brew is the Homebrew form of the service (macOS). It is nil when the
 	// preset has no brew format.
 	Brew *Brew `yaml:"brew"`
+	// Health is the Docker health check of the preset.
+	Health Health `yaml:"health"`
 	// Version is the version that Get got. It selects the formula version.
 	Version string `yaml:"-"`
+}
+
+// Health is the Docker health check of a preset. The interval, the timeout
+// and the retries are the same for each preset.
+type Health struct {
+	Cmd string `yaml:"cmd"` // runs in a shell in the container
+	// StartPeriod and StartInterval are empty for a preset with no
+	// measured gain. In the start period Docker runs the command each
+	// start interval, and a failure does not count as a retry.
+	StartPeriod   string `yaml:"start_period"`
+	StartInterval string `yaml:"start_interval"`
+}
+
+// StartIntervalNote is the comment line of an output with a start interval.
+const StartIntervalNote = "--health-start-interval needs Docker 25 or later (API 1.44). On an older Docker use --no-start-interval."
+
+// startValues returns the start period and the start interval, or two
+// empty strings when the output gets none.
+func startValues(p Preset, noStartInterval bool) (string, string) {
+	if noStartInterval || p.Health.StartPeriod == "" || p.Health.StartInterval == "" {
+		return "", ""
+	}
+	return p.Health.StartPeriod, p.Health.StartInterval
+}
+
+// healthOptions returns the docker run health options of a preset.
+func healthOptions(p Preset, user string, noStartInterval bool) []string {
+	opts := []string{"--health-cmd", HealthCmd(p, user),
+		"--health-interval", HealthInterval, "--health-timeout", HealthTimeout,
+		"--health-retries", strconv.Itoa(HealthRetries)}
+	if period, interval := startValues(p, noStartInterval); period != "" {
+		opts = append(opts, "--health-start-period", period, "--health-start-interval", interval)
+	}
+	return opts
+}
+
+// The health values of every preset.
+const (
+	HealthInterval = "2s"
+	HealthTimeout  = "5s"
+	HealthRetries  = 30
+)
+
+// FormatOptions are the settings for the formats that start a container.
+type FormatOptions struct {
+	// Health adds the health options to the docker-args format. The
+	// output then holds a shell command in quotes and needs eval.
+	Health bool
+	// DBUser is the PostgreSQL user; empty means postgres.
+	DBUser string
+	// NoStartInterval leaves out the start period and the start interval
+	// (for Docker before 25).
+	NoStartInterval bool
+}
+
+// HealthCmd returns the health command of a preset. For postgres, a
+// non-empty user replaces the default user postgres.
+func HealthCmd(p Preset, user string) string {
+	if p.Name == "postgres" && user != "" && user != "postgres" {
+		return strings.Replace(p.Health.Cmd, "-U postgres", "-U "+user, 1)
+	}
+	return p.Health.Cmd
+}
+
+// checkUser returns the PostgreSQL user, or an error for an invalid name.
+func checkUser(u string) (string, error) {
+	if u == "" {
+		return "postgres", nil
+	}
+	if !dbUserRe.MatchString(u) {
+		return "", fmt.Errorf("invalid db user %q", u)
+	}
+	return u, nil
+}
+
+// startEnv returns the env of the container. A postgres user other than
+// postgres adds POSTGRES_USER.
+func startEnv(p Preset, user string) map[string]string {
+	env := map[string]string{}
+	for k, v := range p.Env {
+		env[k] = v
+	}
+	if p.Name == "postgres" && user != "postgres" {
+		env["POSTGRES_USER"] = user
+	}
+	return env
 }
 
 // Brew is the Homebrew form of a preset.
@@ -82,6 +174,7 @@ func Names() []string {
 var versionRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 
 // Get returns a preset. A non-empty version is added to the image as a tag.
+// With no version, the default tag of the preset (if any) is added.
 func Get(name, version string) (Preset, error) {
 	m, err := load()
 	if err != nil {
@@ -96,6 +189,8 @@ func Get(name, version string) (Preset, error) {
 			return Preset{}, fmt.Errorf("invalid version %q (use the characters A-Z a-z 0-9 . _ - and at most 128 of them)", version)
 		}
 		p.Image += ":" + version
+	} else if p.Tag != "" {
+		p.Image += ":" + p.Tag
 	}
 	p.Version = version
 	return p, nil
@@ -118,8 +213,19 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // Format renders a preset as docker-args, compose, env, services, args,
-// conf or brew.
+// conf or brew, with the default options.
 func Format(p Preset, format string) (string, error) {
+	return FormatWith(p, format, FormatOptions{})
+}
+
+// FormatWith renders a preset in a format with options. The options apply
+// to the docker-args and compose formats.
+func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
+	user, err := checkUser(o.DBUser)
+	if err != nil {
+		return "", err
+	}
+	env := startEnv(p, user)
 	switch format {
 	case "args":
 		parts := make([]string, 0, len(p.Args))
@@ -146,8 +252,13 @@ func Format(p Preset, format string) (string, error) {
 		for _, t := range TmpfsDirs(p) {
 			parts = append(parts, "--tmpfs", quote(t))
 		}
-		for _, k := range sortedKeys(p.Env) {
-			parts = append(parts, "-e", quote(k+"="+p.Env[k]))
+		for _, k := range sortedKeys(env) {
+			parts = append(parts, "-e", quote(k+"="+env[k]))
+		}
+		if o.Health && p.Health.Cmd != "" {
+			for _, w := range healthOptions(p, user, o.NoStartInterval) {
+				parts = append(parts, quote(w))
+			}
 		}
 		parts = append(parts, quote(p.Image))
 		for _, a := range p.Args {
@@ -156,8 +267,8 @@ func Format(p Preset, format string) (string, error) {
 		return strings.Join(parts, " ") + "\n", nil
 	case "env":
 		var sb strings.Builder
-		for _, k := range sortedKeys(p.Env) {
-			sb.WriteString(k + "=" + p.Env[k] + "\n")
+		for _, k := range sortedKeys(env) {
+			sb.WriteString(k + "=" + env[k] + "\n")
 		}
 		return sb.String(), nil
 	case "compose":
@@ -165,11 +276,25 @@ func Format(p Preset, format string) (string, error) {
 		if len(p.Args) > 0 {
 			svc["command"] = p.Args
 		}
-		if len(p.Env) > 0 {
-			svc["environment"] = p.Env
+		if len(env) > 0 {
+			svc["environment"] = env
 		}
 		if d := TmpfsDirs(p); len(d) > 0 {
 			svc["tmpfs"] = d
+		}
+		period, interval := startValues(p, o.NoStartInterval)
+		if p.Health.Cmd != "" {
+			hc := map[string]any{
+				"test":     []string{"CMD-SHELL", HealthCmd(p, user)},
+				"interval": HealthInterval,
+				"timeout":  HealthTimeout,
+				"retries":  HealthRetries,
+			}
+			if period != "" {
+				hc["start_period"] = period
+				hc["start_interval"] = interval
+			}
+			svc["healthcheck"] = hc
 		}
 		data, err := yaml.Marshal(map[string]any{"services": map[string]any{p.Name: svc}})
 		if err != nil {
@@ -179,10 +304,13 @@ func Format(p Preset, format string) (string, error) {
 		for _, n := range p.Notes {
 			sb.WriteString("# " + n + "\n")
 		}
+		if period != "" {
+			sb.WriteString("# " + StartIntervalNote + "\n")
+		}
 		sb.Write(data)
 		return sb.String(), nil
 	case "services":
-		return Services(p, ServicesOptions{})
+		return Services(p, ServicesOptions{DBUser: o.DBUser, NoStartInterval: o.NoStartInterval})
 	}
 	return "", fmt.Errorf("unknown format %q (use docker-args, compose, env, services, args, conf or brew)", format)
 }

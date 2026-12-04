@@ -1,9 +1,22 @@
 # Preset values for databases in CI. For CI only.
+# env holds every variable that the image needs to start. Each format that
+# starts a container uses it. health holds the Docker health check.
+# start_period and start_interval come from bench check X2 K2 (run
+# 47308322077). elasticsearch and opensearch have none: no gain there, and
+# twice the probes.
 postgres:
+  health:
+    # TCP, not the Unix socket: the temporary server of the init step
+    # listens on the socket only, so the socket form can report ready
+    # too early (bench check X2 K3).
+    cmd: "pg_isready -U postgres -h 127.0.0.1"
+    start_period: 60s
+    start_interval: 200ms
   image: postgres
   args: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "wal_level=minimal", "-c", "max_wal_senders=0", "-c", "max_wal_size=512MB", "-c", "checkpoint_timeout=30min"]
   env:
     POSTGRES_INITDB_ARGS: "--no-sync"
+    POSTGRES_PASSWORD: "postgres"
   tmpfs: ["/var/lib/postgresql/data"]
   notes:
     - "Run ANALYZE after seeding when autovacuum is off."
@@ -15,8 +28,14 @@ postgres:
     template: postgres
     notes: ["With fsync = off, wal_sync_method has no effect."]
 mysql:
+  health:
+    cmd: "mysqladmin ping -h 127.0.0.1 --silent"
+    start_period: 120s
+    start_interval: 500ms
   image: mysql
   args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
+  env:
+    MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
   tmpfs: ["/var/lib/mysql"]
   notes:
     - "Never use O_DIRECT on tmpfs."
@@ -28,8 +47,14 @@ mysql:
     server: mysqld
     notes: ["Start mysqld directly, not mysqld_safe, when you use pit undercut exec. mysqld_safe is a shell script: only its interpreter would get the library."]
 mariadb:
+  health:
+    cmd: "healthcheck.sh --connect --innodb_initialized"
+    start_period: 120s
+    start_interval: 500ms
   image: mariadb
   args: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=0", "--performance-schema=OFF"]
+  env:
+    MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
   tmpfs: ["/var/lib/mysql"]
   notes:
     - "Never use O_DIRECT on tmpfs."
@@ -41,6 +66,10 @@ mariadb:
     server: mariadbd
     notes: ["Start mariadbd directly, not mysqld_safe, when you use pit undercut exec. mysqld_safe is a shell script: only its interpreter would get the library."]
 redis:
+  health:
+    cmd: "redis-cli ping"
+    start_period: 60s
+    start_interval: 200ms
   image: redis
   args: ["--save", "", "--appendonly", "no"]
   notes:
@@ -48,6 +77,10 @@ redis:
   conf: ['save ""', "appendonly no"]
   brew: {formula: redis, template: redis, server: redis-server}
 valkey:
+  health:
+    cmd: "valkey-cli ping"
+    start_period: 60s
+    start_interval: 200ms
   image: valkey/valkey
   args: ["--save", "", "--appendonly", "no"]
   notes:
@@ -55,6 +88,10 @@ valkey:
   conf: ['save ""', "appendonly no"]
   brew: {formula: valkey, template: redis, server: valkey-server}
 mongodb:
+  health:
+    cmd: "mongosh --quiet --eval 'db.hello().ok'"
+    start_period: 60s
+    start_interval: 500ms
   image: mongo
   args: ["--wiredTigerCacheSizeGB", "0.5"]
   tmpfs: ["/data/db"]
@@ -63,21 +100,31 @@ mongodb:
     - "The ephemeralForTest engine was removed in MongoDB 7.0."
   conf: ["storage:", "  wiredTiger:", "    engineConfig:", "      cacheSizeGB: 0.5"]
 elasticsearch:
+  health:
+    cmd: "curl -fs http://localhost:9200/_cluster/health"
   image: docker.elastic.co/elasticsearch/elasticsearch
+  # docker.elastic.co has no latest tag.
+  tag: "8.19.26"
   env:
     discovery.type: "single-node"
     ingest.geoip.downloader.enabled: "false"
+    xpack.security.enabled: "false"
     ES_JAVA_OPTS: "-Xms512m -Xmx512m -XX:TieredStopAtLevel=1"
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
     - "The host needs vm.max_map_count>=262144."
-  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false"]
+  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false", "xpack.security.enabled: false"]
 opensearch:
+  health:
+    cmd: "curl -fs http://localhost:9200/_cluster/health"
   image: opensearchproject/opensearch
   env:
     discovery.type: "single-node"
+    DISABLE_SECURITY_PLUGIN: "true"
+    DISABLE_INSTALL_DEMO_CONFIG: "true"
     OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m -XX:TieredStopAtLevel=1"
   notes:
     - "Index settings: index.translog.durability=async, index.number_of_replicas=0, index.refresh_interval=-1."
     - "The host needs vm.max_map_count>=262144."
-  conf: ["discovery.type: single-node", "ingest.geoip.downloader.enabled: false"]
+  # OpenSearch 2.19 refuses ingest.geoip.downloader.enabled ("unknown setting").
+  conf: ["discovery.type: single-node", "plugins.security.disabled: true"]

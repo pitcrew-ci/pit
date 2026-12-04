@@ -211,7 +211,9 @@ pit telemetry --net --budget 120
 Options: `--disk-test`, `--net`, `--budget N`, `--strict`. When the download or the probe fails, pit writes an ERROR log record and exits 0. With `--strict` it exits 1. The checks are
 `thp_always`, `apt_timers`, `docker_json_log`, `dns_ndots` and `cpu_quota`.
 On Linux there are also the host-fact checks `root_mount_options`, `root_discard`,
-`dpkg_unsafe_io` and `docker_store`. They only read and report. They change nothing.
+`dpkg_unsafe_io`, `docker_store` and `docker_api_old`. They only read and report. They change nothing.
+`docker_api_old` reports a Docker server older than 25.0 (API 1.44). Such a server
+refuses the health start interval of `pit garage preset`: use `--no-start-interval`.
 On macOS there are also `spotlight_on`, `memory_pressure`, `rosetta`, `sip_off`
 and `no_docker`.
 
@@ -226,11 +228,12 @@ pit garage preset postgres --version 17 --format services
 pit garage apply postgres
 ```
 
-Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`, `brew`. The `services` format
-prints a GitHub `services:` entry with a `command` key (`--no-command` for
-GitHub Enterprise Server). `pit garage apply` sets the server flags in a
-running container: postgres, mysql, mariadb, redis and valkey. Presets: postgres, mysql,
-mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
+Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`,
+`brew`. The `services` format prints a GitHub `services:` entry with a
+`command` key (`--no-command` for GitHub Enterprise Server). `pit garage
+apply` sets the server flags in a running container: postgres, mysql, mariadb,
+redis and valkey. Presets:
+postgres, mysql, mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
 
 Three formats do not need Docker:
 
@@ -243,6 +246,66 @@ Three formats do not need Docker:
   redis and valkey. `--version` selects the formula version, for example
   `postgresql@16`. Set `PIT_GARAGE_DATA` to choose the data folder. The script
   does not insert the no-sync library.
+
+The `docker-args`, `compose`, `env` and `services` formats hold every variable
+that the image needs to start, for example `POSTGRES_PASSWORD` and
+`xpack.security.enabled=false`. The elasticsearch image has the default tag
+`8.19.26`, because `docker.elastic.co` has no `latest` tag. `--version` replaces
+the default tag.
+
+#### Health checks
+
+The `services` and `compose` formats have a health check. The `docker-args`
+format has a health check only with `--health`. That output holds a command in
+quotes, so use `eval`:
+
+```sh
+eval "docker run -d --name pg $(pit garage preset postgres --format docker-args --health)"
+```
+
+The health check runs the command each 2 s, with a timeout of 5 s and 30
+retries. The postgres command is `pg_isready -U USER -h 127.0.0.1`. It uses TCP,
+because the temporary server of the image init step listens on the Unix socket
+only. In bench run 47308322077 on `ubuntu-24.04-arm`, the socket form gave a
+refused first query after "healthy" in 56 of 60 starts. The TCP form gave 0 of 60.
+`--db-user` sets the postgres user of the command and `POSTGRES_USER`.
+
+Six presets also get a start period and a start interval. In the start
+period, Docker runs the command each start interval, and a failure does not
+count as a retry.
+
+| Preset | Start period | Start interval |
+| --- | --- | --- |
+| postgres, redis, valkey | 60s | 200ms |
+| mongodb | 60s | 500ms |
+| mysql, mariadb | 120s | 500ms |
+| elasticsearch, opensearch | none | none |
+
+elasticsearch and opensearch get no start values: the bench measured no gain
+and twice the probes. The start interval needs Docker 25 or later (API 1.44).
+The output has a comment line about it. On an older Docker, or on GitHub
+Enterprise Server with an unknown Docker version, use `--no-start-interval`.
+That flag removes the start period and the start interval.
+
+Measured gain in a real job with `services:` (bench run 47308322077, wait time
+of the "Initialize containers" step, median of 5 jobs, `ubuntu-24.04` and
+`ubuntu-24.04-arm`):
+
+| Preset | Gain |
+| --- | --- |
+| mongodb | -66 % to -68 % (about 6 s to 2 s) |
+| mysql on x64 | -58 % (13.6 s to 5.7 s) |
+| mysql on arm64, mariadb | -6 % to +4 %, below the noise |
+| postgres, redis, valkey | 0 % |
+
+The runner reads the health status after about 2 s, 6 s, 14 s and 30 s. A
+service that is healthy before the first read gets no gain in the job. Docker
+itself reports healthy earlier. For postgres, Docker reported healthy after
+about 2.2 s before the change. After the change, it was 1.5 s on x64 and
+0.9 s on arm64. The runner hides that gain. A gain shows only when "healthy"
+moves to an earlier read. Cost: a container that never becomes healthy fails
+later, after the start period plus about 60 s. For postgres the bench measured
+about 61 s before and 119 s with the start values.
 
 ### pit garage pg-template
 

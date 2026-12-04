@@ -30,6 +30,9 @@ type ServicesOptions struct {
 	// NoCommand leaves out the command key. GitHub Enterprise Server has
 	// no command key (to check). Then the server flags need pit garage apply.
 	NoCommand bool
+	// NoStartInterval leaves out the start period and the start interval
+	// (for Docker before 25).
+	NoStartInterval bool
 }
 
 var dbUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
@@ -37,27 +40,20 @@ var dbUserRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 // serviceSpec holds the facts that a services entry needs and that the
 // preset file does not hold.
 type serviceSpec struct {
-	Port   int
-	Health string            // docker health command
-	Env    map[string]string // extra env that the image needs to start
+	Port int
 	// Apply is true when pit garage apply supports the service.
 	Apply bool
 }
 
 var serviceSpecs = map[string]serviceSpec{
-	"postgres": {Port: 5432, Health: "pg_isready -U postgres",
-		Env: map[string]string{"POSTGRES_PASSWORD": "postgres"}, Apply: true},
-	"mysql": {Port: 3306, Health: "mysqladmin ping -h 127.0.0.1 --silent",
-		Env: map[string]string{"MYSQL_ALLOW_EMPTY_PASSWORD": "yes"}, Apply: true},
-	"mariadb": {Port: 3306, Health: "healthcheck.sh --connect --innodb_initialized",
-		Env: map[string]string{"MARIADB_ALLOW_EMPTY_ROOT_PASSWORD": "1"}, Apply: true},
-	"redis":   {Port: 6379, Health: "redis-cli ping", Apply: true},
-	"valkey":  {Port: 6379, Health: "valkey-cli ping", Apply: true},
-	"mongodb": {Port: 27017, Health: "mongosh --quiet --eval 'db.hello().ok'"},
-	"elasticsearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",
-		Env: map[string]string{"xpack.security.enabled": "false"}},
-	"opensearch": {Port: 9200, Health: "curl -fs http://localhost:9200/_cluster/health",
-		Env: map[string]string{"DISABLE_SECURITY_PLUGIN": "true", "DISABLE_INSTALL_DEMO_CONFIG": "true"}},
+	"postgres":      {Port: 5432, Apply: true},
+	"mysql":         {Port: 3306, Apply: true},
+	"mariadb":       {Port: 3306, Apply: true},
+	"redis":         {Port: 6379, Apply: true},
+	"valkey":        {Port: 6379, Apply: true},
+	"mongodb":       {Port: 27017},
+	"elasticsearch": {Port: 9200},
+	"opensearch":    {Port: 9200},
 }
 
 // SupportsApply reports whether pit garage apply handles the preset.
@@ -126,23 +122,19 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 	if !tmpfsSizeRe.MatchString(size) {
 		return "", fmt.Errorf("invalid tmpfs size %q (use a number with k, m or g, for example 1g)", size)
 	}
-	user := o.DBUser
-	if user == "" {
-		user = "postgres"
-	}
-	if !dbUserRe.MatchString(user) {
-		return "", fmt.Errorf("invalid db user %q", o.DBUser)
+	user, err := checkUser(o.DBUser)
+	if err != nil {
+		return "", err
 	}
 	if o.HostPort < 0 || o.HostPort > 65535 {
 		return "", fmt.Errorf("invalid host port %d", o.HostPort)
 	}
-	health := spec.Health
-	if p.Name == "postgres" {
-		health = "pg_isready -U " + user
-	}
 	var sb strings.Builder
 	for _, n := range p.Notes {
 		sb.WriteString("# " + n + "\n")
+	}
+	if period, _ := startValues(p, o.NoStartInterval); period != "" {
+		sb.WriteString("# " + StartIntervalNote + "\n")
 	}
 	if len(p.Args) > 0 && !o.NoCommand {
 		sb.WriteString("# The command key needs GitHub.com. On GitHub Enterprise Server use --no-command.\n")
@@ -156,16 +148,7 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 			sb.WriteString("# pit garage apply does not support " + p.Name + ". Use the docker-args or compose format.\n")
 		}
 	}
-	env := map[string]string{}
-	for k, v := range p.Env {
-		env[k] = v
-	}
-	for k, v := range spec.Env {
-		env[k] = v
-	}
-	if p.Name == "postgres" && user != "postgres" {
-		env["POSTGRES_USER"] = user
-	}
+	env := startEnv(p, user)
 	img, err := scalar(p.Image)
 	if err != nil {
 		return "", err
@@ -212,10 +195,11 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 			opts = append(opts, "--tmpfs "+d+":rw,size="+size)
 		}
 	}
-	opts = append(opts,
-		"--health-cmd "+optArg(health),
-		"--health-interval 2s", "--health-timeout 5s", "--health-retries 30",
-		"--label "+LabelKey+"="+p.Name)
+	ho := healthOptions(p, user, o.NoStartInterval)
+	for i := 0; i+1 < len(ho); i += 2 {
+		opts = append(opts, ho[i]+" "+optArg(ho[i+1]))
+	}
+	opts = append(opts, "--label "+LabelKey+"="+p.Name)
 	line, err := scalar(strings.Join(opts, " "))
 	if err != nil {
 		return "", err

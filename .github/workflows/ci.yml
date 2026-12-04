@@ -61,7 +61,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -230,6 +230,36 @@ jobs:
           chmod +x bin/pit
           docker run --rm -v "$PWD:/w:ro" alpine:3.22 sh -c \
             'apk add --no-cache python3 >/dev/null && sh /w/scripts/alpine-check.sh /w/bin/pit'
+
+  garage-e2e:
+    # Start each preset from each format that starts a container
+    # (docker-args with --health, compose, services, and conf with env), and
+    # wait until Docker reports healthy. See scripts/preset-e2e.sh.
+    needs: build-linux
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        preset: [postgres, mysql, mariadb, redis, valkey, mongodb, elasticsearch, opensearch]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pit-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+          path: bin
+      - name: Set the kernel limit for the search engines
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Start the preset from each format and wait for healthy
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: |
+          chmod +x bin/pit
+          docker version --format 'Docker {{.Server.Version}}, API {{.Server.APIVersion}}'
+          bash scripts/preset-e2e.sh "$PWD/bin/pit" "$PRESET"
 
   build:
     timeout-minutes: 15

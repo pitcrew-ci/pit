@@ -167,3 +167,51 @@ func TestDoctorHostSkipsMacOS(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 }
+
+func TestDockerAPIOld(t *testing.T) {
+	probe := func(v string) map[string]any {
+		return map[string]any{"containers": map[string]any{"docker_server": v}}
+	}
+	none := Host{DockerInfo: func(context.Context) (string, error) { return "", errors.New("no") }}
+	for v, old := range map[string]bool{
+		"24.0.7": true, "20.10.25+azure-2": true, "1.13.1": true,
+		"25.0.0": false, "28.0.4": false, "28.0.4+azure-1": false, "27.5.1-0ubuntu3": false,
+		"": false, "unknown": false, "dev": false,
+	} {
+		f := dockerAPIFindings(context.Background(), probe(v), none)
+		if old != (len(f) == 1) {
+			t.Errorf("%q: %+v", v, f)
+			continue
+		}
+		if old && (f[0].Check != "docker_api_old" || f[0].Severity != "INFO" ||
+			!strings.Contains(f[0].Message, v) || !strings.Contains(f[0].Hint, "--no-start-interval")) {
+			t.Errorf("%q: %+v", v, f[0])
+		}
+	}
+	// No probe value: the version comes from docker info.
+	h := Host{DockerInfo: func(context.Context) (string, error) {
+		return `overlay2 [["Backing Filesystem","extfs"]] "24.0.9"` + "\n", nil
+	}}
+	if f := dockerAPIFindings(context.Background(), map[string]any{}, h); len(f) != 1 || !strings.Contains(f[0].Message, "24.0.9") {
+		t.Fatalf("%+v", f)
+	}
+	// The driver part still parses with the version after it.
+	if d, c := parseDockerInfo(`overlayfs [["driver-type","io.containerd.snapshotter.v1"]] "28.0.4"`); d != "overlayfs" || !c {
+		t.Fatalf("%s %v", d, c)
+	}
+	if f := dockerAPIFindings(context.Background(), map[string]any{}, none); len(f) != 0 {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestDoctorHostCallsDockerInfoOnce(t *testing.T) {
+	n := 0
+	h := Host{DockerInfo: func(context.Context) (string, error) {
+		n++
+		return `overlay2 [] "24.0.9"`, nil
+	}}
+	f := DoctorHost(context.Background(), map[string]any{}, h)
+	if n != 1 || byID(f, "docker_store") == nil || byID(f, "docker_api_old") == nil {
+		t.Fatalf("calls %d: %+v", n, f)
+	}
+}

@@ -253,7 +253,7 @@ func applyPostgres(ctx context.Context, r Runner, o ApplyOptions) []Result {
 		if _, err := r.Docker(ctx, "restart", "--", o.Container); err != nil {
 			reason = "restart failed: " + short(err)
 			restart = false
-		} else if err := waitReady(ctx, r, o, "pg_isready", "-U", o.DBUser); err != nil {
+		} else if err := waitReady(ctx, r, o, "pg_isready", "-U", o.DBUser, "-h", "127.0.0.1"); err != nil {
 			res = append(res, Result{"restart", Failed, short(err)})
 			restart = false
 			reason = "restart did not end in a ready server"
