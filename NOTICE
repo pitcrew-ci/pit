@@ -5,4 +5,5 @@ The files in internal/seccomp/profiles/ are copies of the default seccomp profil
 
 Docker
 Copyright 2012-2017 Docker, Inc.
+
 This product includes software developed at Docker, Inc. (https://www.docker.com).

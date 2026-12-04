@@ -9,7 +9,7 @@
 # check: do the same in a temporary folder, then compare it with the
 #   repository. A difference gives exit code 1.
 #
-# Needs bash, curl, git and sha256sum. GOFMT names the gofmt program.
+# Needs bash, curl, git, sha256sum and gofmt (or go fmt).
 # MOBY_REPO and MOBY_RAW replace the Moby URLs (for tests).
 
 set -euo pipefail
@@ -17,7 +17,6 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MOBY_REPO="${MOBY_REPO:-https://github.com/moby/moby}"
 MOBY_RAW="${MOBY_RAW:-https://raw.githubusercontent.com/moby/moby}"
-GOFMT="${GOFMT:-$(command -v gofmt || echo /usr/local/lib/mise/installs/go/1.27.4/bin/gofmt)}"
 MIN_MAJOR=25
 
 mode="${1:-}"
@@ -29,6 +28,33 @@ case "${mode}" in
     ;;
 esac
 
+# format_go FILE: format with gofmt from PATH, else with go fmt.
+format_go() {
+  if command -v gofmt >/dev/null 2>&1; then
+    gofmt -w "$1"
+  else
+    go fmt "$1" >/dev/null
+  fi
+}
+
+# fetch URL FILE: return 0 on success and 1 on HTTP 404.
+# Any other failure (network, other HTTP status) stops the script with 1.
+fetch() {
+  local code
+  if ! code="$(curl -sSL -o "$2" -w '%{http_code}' "$1")"; then
+    echo "seccomp-profiles: network error for $1" >&2
+    exit 1
+  fi
+  case "${code}" in
+    200) return 0 ;;
+    404) return 1 ;;
+    *)
+      echo "seccomp-profiles: HTTP ${code} for $1" >&2
+      exit 1
+      ;;
+  esac
+}
+
 # generate DEST: write profiles/ and table_gen.go under DEST.
 generate() {
   local dest="$1"
@@ -39,10 +65,21 @@ generate() {
   mkdir -p "${dest}/profiles" "${work}/raw"
 
   # Keep vX.Y.Z and docker-vX.Y.Z. A tag with a suffix does not match.
-  git ls-remote --tags "${MOBY_REPO}" |
+  local remote
+  if ! remote="$(git ls-remote --tags "${MOBY_REPO}")"; then
+    echo "seccomp-profiles: cannot list tags of ${MOBY_REPO}" >&2
+    exit 1
+  fi
+  printf '%s\n' "${remote}" |
     sed -n 's|^[0-9a-f]*[[:space:]]*refs/tags/\(\(docker-\)\{0,1\}v\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\)\)$|\3 \4 \5 \1|p' |
     awk -v min="${MIN_MAJOR}" '$1 >= min' |
     sort -k1,1n -k2,2n -k3,3n -k4,4r >"${tags}"
+
+  if [ ! -s "${tags}" ]; then
+    echo "seccomp-profiles: no release tags found at ${MOBY_REPO}" >&2
+    rm -rf "${work}"
+    exit 1
+  fi
 
   : >"${rows}"
   local major minor patch tag seen=""
@@ -52,8 +89,8 @@ generate() {
     seen="${seen} ${major}.${minor}.${patch}"
     local file="${work}/raw/${major}.${minor}.${patch}.json"
     local base="${MOBY_RAW}/${tag}"
-    if ! curl -fsSL "${base}/profiles/seccomp/default.json" -o "${file}" 2>/dev/null &&
-      ! curl -fsSL "${base}/vendor/github.com/moby/profiles/seccomp/default.json" -o "${file}" 2>/dev/null; then
+    if ! fetch "${base}/profiles/seccomp/default.json" "${file}" &&
+      ! fetch "${base}/vendor/github.com/moby/profiles/seccomp/default.json" "${file}"; then
       echo "seccomp-profiles: no default.json for tag ${tag}" >&2
       rm -rf "${work}"
       exit 1
@@ -97,7 +134,7 @@ generate() {
     done <<<"${table}"
     echo '}'
   } >"${dest}/table_gen.go"
-  "${GOFMT}" -w "${dest}/table_gen.go"
+  format_go "${dest}/table_gen.go"
   rm -rf "${work}"
 }
 
