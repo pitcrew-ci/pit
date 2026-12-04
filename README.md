@@ -228,11 +228,12 @@ pit garage preset postgres --version 17 --format services
 pit garage apply postgres
 ```
 
-Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`, `brew`. The `services` format
-prints a GitHub `services:` entry with a `command` key (`--no-command` for
-GitHub Enterprise Server). `pit garage apply` sets the server flags in a
-running container: postgres, mysql, mariadb, redis and valkey. Presets: postgres, mysql,
-mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
+Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`,
+`brew`. The `services` format prints a GitHub `services:` entry with a
+`command` key (`--no-command` for GitHub Enterprise Server). `pit garage
+apply` sets the server flags in a running container: postgres, mysql, mariadb,
+redis and valkey. Presets:
+postgres, mysql, mariadb, redis, valkey, mongodb, elasticsearch, opensearch.
 
 Three formats do not need Docker:
 
@@ -292,18 +293,19 @@ of the "Initialize containers" step, median of 5 jobs, `ubuntu-24.04` and
 
 | Preset | Gain |
 | --- | --- |
-| mongodb | about -66 % (about 6 s to 2 s) |
+| mongodb | -66 % to -68 % (about 6 s to 2 s) |
 | mysql on x64 | -58 % (13.6 s to 5.7 s) |
 | mysql on arm64, mariadb | -6 % to +4 %, below the noise |
 | postgres, redis, valkey | 0 % |
 
 The runner reads the health status after about 2 s, 6 s, 14 s and 30 s. A
 service that is healthy before the first read gets no gain in the job. Docker
-itself reports healthy earlier (postgres: about 2.2 s before; 1.5 s on x64
-and 0.9 s on arm64 after), but the runner hides that gain. A gain shows only when "healthy" moves to an
-earlier read. Cost: a container that never becomes healthy fails later, after
-the start period plus about 60 s. For postgres the bench measured about 61 s
-before and 119 s with the start values.
+itself reports healthy earlier. For postgres, Docker reported healthy after
+about 2.2 s before the change. After the change, it was 1.5 s on x64 and
+0.9 s on arm64. The runner hides that gain. A gain shows only when "healthy"
+moves to an earlier read. Cost: a container that never becomes healthy fails
+later, after the start period plus about 60 s. For postgres the bench measured
+about 61 s before and 119 s with the start values.
 
 ### pit garage pg-template
 

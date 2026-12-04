@@ -16,6 +16,13 @@
   image needs to start. Before, only the `services` format had them
   (`POSTGRES_PASSWORD`, the empty root password of mysql and mariadb,
   `xpack.security.enabled=false`, `DISABLE_SECURITY_PLUGIN`).
+- The `conf` format of elasticsearch and opensearch has the security setting
+  that the env has (`xpack.security.enabled: false`,
+  `plugins.security.disabled: true`). The `conf` format of opensearch no
+  longer has `ingest.geoip.downloader.enabled`. OpenSearch 2.19 refuses that
+  setting.
+- `pit garage apply postgres` waits after a restart with
+  `pg_isready -h 127.0.0.1` (TCP), as the health check does.
 
 ### Features
 
@@ -27,7 +34,7 @@
   `docker-args --health` formats have them. They need Docker 25 or later
   (API 1.44). `--no-start-interval` removes them.
 - Measured gain in a real job with `services:` (bench run 47308322077, wait
-  time of the "Initialize containers" step): mongodb about -66 %, mysql on x64
+  time of the "Initialize containers" step): mongodb -66 % to -68 %, mysql on x64
   -58 %, postgres, redis and valkey 0 %. The runner reads the health status
   after about 2 s, 6 s, 14 s and 30 s, so a service that is healthy before the
   first read gets no gain. A container that never becomes healthy fails after
@@ -39,6 +46,8 @@
 
 ### CI
 
-- The `garage-e2e` job starts each preset from the `docker-args` and `compose`
-  formats on `ubuntu-24.04` and `ubuntu-24.04-arm` and waits for "healthy".
-  The `release-smoke` workflow runs the same check with the released binary.
+- The `garage-e2e` job starts each preset from the `docker-args`, `compose`,
+  `services` and `conf` formats on `ubuntu-24.04` and `ubuntu-24.04-arm` and
+  waits for "healthy". The `conf` check mounts the config file and uses the
+  `env` format as the env file. The `release-smoke` workflow runs the same
+  check with the released binary, for releases from 0.3.2.
