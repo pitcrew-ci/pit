@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- `pit undercut --seccomp file` writes the profile file
+  `seccomp-nosync.json`, a copy of the Docker default seccomp profile in which
+  `fsync`, `fdatasync`, `syncfs`, `sync`, `sync_file_range` and `msync` return
+  0 with no work. Use it with
+  `docker run --security-opt seccomp=$PIT_SECCOMP_PROFILE`. Only containers
+  that a step starts get it. `services:` containers do not. Measured in
+  containers on `ubuntu-24.04` and `ubuntu-24.04-arm` with Docker 28.0.4
+  (bench runs 47286913485, 47293266165 and 47308322077): postgres with pgbench
+  +37 % tps on x64 and +84 % on arm, sqlite3 on musl -81 % and -90 % time,
+  2,000 `fsync` calls of a static Go program -99 %. Data that a sync call
+  would flush is not safe on a crash. Use it only on throwaway CI machines.
+- `pit undercut exec --seccomp -- COMMAND` runs COMMAND and its children under
+  a seccomp filter with the same six calls. It needs the permit from
+  `pit undercut --seccomp file`. Measured in bench run 47412630087 (n = 15):
+  2,000 `fsync` calls in `go test` took 425 ms in place of 122 ms on
+  `ubuntu-24.04` (-71 %), and 1081 ms in place of 151 ms on
+  `ubuntu-24.04-arm` (-86 %). `go build` and `npm ci` changed by -2.9 % to
+  +0.8 %, which the run cannot tell from noise. In the mode `no_new_privs`,
+  `sudo` fails. Run as root to keep `sudo`.
+
 ## 0.4.0
 
 ### Features
