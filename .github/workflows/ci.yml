@@ -2,9 +2,7 @@ name: ci
 
 on:
   push:
-    # TEMPORARY: feat/macos runs the macOS jobs before the pull request.
-    # Remove it before the merge.
-    branches: [main, feat/macos]
+    branches: [main]
   # pit-ignore: PIT009
   pull_request:
 
@@ -253,8 +251,6 @@ jobs:
   macos-e2e:
     # pit undercut, exec, telemetry and summary on real macOS runners. The
     # script also prints raw command texts for the parser fixtures.
-    # TEMPORARY: the feat/macos condition. Remove it before the merge.
-    if: vars.PIT_MACOS_E2E == 'true' || github.ref_name == 'feat/macos'
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -275,8 +271,6 @@ jobs:
 
   macos-garage:
     # The brew format of pit garage preset starts each service.
-    # TEMPORARY: the feat/macos condition. Remove it before the merge.
-    if: vars.PIT_MACOS_E2E == 'true' || github.ref_name == 'feat/macos'
     timeout-minutes: 20
     strategy:
       fail-fast: false

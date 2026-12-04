@@ -74,6 +74,10 @@ echo "PIT_NOSYNC_LIB=$PIT_NOSYNC_LIB NOSYNC_MODE=$NOSYNC_MODE NOSYNC_DIR=$NOSYNC
 
 # 2. The RAM disk.
 detail "mount (pit-ram)" sh -c "mount | grep pit-ram"
+pitdev="$(mount | awk '/ on (\/private)?\/tmp\/pit-ram \(/ { print $1; exit }')"
+if [ -n "$pitdev" ]; then
+	detail "diskutil info -plist $pitdev (the RAM disk of pit, mounted)" diskutil info -plist "$pitdev"
+fi
 detail "hdiutil info" hdiutil info
 if mount | grep -Eq ' on (/private)?/tmp/pit-ram \(hfs'; then
 	ok "RAM disk mounted with hfs"
@@ -106,8 +110,17 @@ if printf '%s\n' "$dev" | grep -Eq '^/dev/disk[0-9]+$'; then
 	mkdir -p "$tmp/m"
 	if sudo -n mount -t hfs -o noatime,nobrowse "$dev" "$tmp/m"; then
 		detail "hdiutil detach without sudo, mounted by root" hdiutil detach "$dev"
+		# A RAM disk that pit did not make: pit must not take it (review I1).
+		rc=0
+		out="$("$PIT" undercut --profile fast --nosync off --tmpfs "$tmp/m:1m" --strict 2>&1)" || rc=$?
+		if printf '%s\n' "$out" | grep -q 'already a mount point; pit does not mount on it'; then
+			ok "pit refuses a RAM disk that it did not make"
+		else
+			bad "pit refuses a RAM disk that it did not make (exit $rc)" "$out"
+		fi
 		if mount | grep -q "^$dev on"; then
 			sudo -n umount "$tmp/m" || true
+			detail "diskutil info -plist $dev (a RAM disk, not mounted)" diskutil info -plist "$dev"
 			detail "hdiutil detach without sudo after sudo umount" hdiutil detach "$dev"
 		fi
 	fi
@@ -317,10 +330,10 @@ fi
 rc=0
 out="$("$PIT" undercut --revert 2>&1)" || rc=$?
 echo "$out"
-if [ "$rc" -eq 0 ] && ! mount | grep -q 'pit-ram'; then
-	ok "revert removes the RAM disk"
+if [ "$rc" -eq 0 ] && ! mount | grep -q 'pit-ram' && { [ -z "$pitdev" ] || ! hdiutil info | grep -q "^${pitdev}[[:space:]]"; }; then
+	ok "revert unmounts and detaches the RAM disk ($pitdev)"
 else
-	bad "revert removes the RAM disk (exit $rc)" "$(mount | grep pit-ram || true)"
+	bad "revert unmounts and detaches the RAM disk (exit $rc)" "$(mount | grep pit-ram || true)"
 fi
 detail "mdutil -s -a (after revert)" mdutil -s -a
 if printf '%s\n' "$spot_before" | grep -q 'Indexing enabled'; then
