@@ -6,18 +6,22 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 // fakeDocker records each docker call. It never runs docker.
 type fakeDocker struct {
+	mu    sync.Mutex // the prepull worker calls docker from many goroutines
 	calls []string
 	reply func(args []string) (string, error)
 }
 
 func (f *fakeDocker) Docker(_ context.Context, args ...string) (string, error) {
+	f.mu.Lock()
 	f.calls = append(f.calls, strings.Join(args, " | "))
+	f.mu.Unlock()
 	if len(args) > 2 && args[0] == "inspect" && args[2] == "{{.State.Running}}" {
 		return "true\n", nil
 	}
