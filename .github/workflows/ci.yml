@@ -288,8 +288,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request runs macos-15 only. Other events run all three.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-15"]' || '["macos-15","macos-26","macos-15-intel"]') }}
+        # A pull request runs macos-26 only (the newest OS). Other events run all three.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-26"]' || '["macos-15","macos-26","macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
