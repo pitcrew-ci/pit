@@ -41,47 +41,126 @@ func resolvePath(p string) string {
 	return filepath.Join(resolvePath(parent), filepath.Base(p))
 }
 
-// ramImages returns the whole-disk devices of the ram:// images in the text
-// of hdiutil info.
-func ramImages(info string) map[string]bool {
-	out := map[string]bool{}
+// ramVolume is the HFS+ volume name that pit gives a RAM disk.
+const ramVolume = "pitcrew"
+
+// ramImage is one ram:// image in hdiutil info.
+type ramImage struct {
+	Sectors     int64 // blockcount: the size in 512-byte sectors
+	Partitioned bool  // the image has a device with a partition (diskNsM)
+}
+
+// ramImages returns the ram:// images in the text of hdiutil info, by their
+// whole-disk device.
+func ramImages(info string) map[string]ramImage {
+	out := map[string]ramImage{}
 	ram := false
+	var sectors int64
+	var devs []string
+	parted := false
+	flush := func() {
+		if ram {
+			for _, d := range devs {
+				out[d] = ramImage{Sectors: sectors, Partitioned: parted}
+			}
+		}
+		ram, sectors, devs, parted = false, 0, nil, false
+	}
 	for _, line := range strings.Split(info, "\n") {
 		if strings.HasPrefix(line, "=====") {
-			ram = false
+			flush()
 			continue
 		}
-		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "image-path" {
-			ram = strings.HasPrefix(strings.TrimSpace(v), "ram://")
+		if k, v, ok := strings.Cut(line, ":"); ok && !strings.HasPrefix(line, "/dev/") {
+			switch strings.TrimSpace(k) {
+			case "image-path":
+				ram = strings.HasPrefix(strings.TrimSpace(v), "ram://")
+			case "blockcount":
+				sectors, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			}
 			continue
 		}
 		f := strings.Fields(line)
-		if !ram || len(f) == 0 || !strings.HasPrefix(f[0], "/dev/disk") {
+		if len(f) == 0 || !strings.HasPrefix(f[0], "/dev/disk") {
 			continue
 		}
-		if d := anyDevice.FindString(f[0]); d != "" {
-			out[d] = true
+		if ramDevice.MatchString(f[0]) {
+			devs = append(devs, f[0])
+		} else {
+			parted = true
 		}
 	}
+	flush()
 	return out
 }
 
+// volumeName reads the volume name of dev with diskutil info -plist.
+func volumeName(ctx context.Context, x Exec, dev string) (string, error) {
+	out, err := x.Output(ctx, "diskutil", "info", "-plist", dev)
+	if err != nil {
+		return "", fmt.Errorf("diskutil info failed for %s", dev)
+	}
+	return plistString(string(out), "VolumeName"), nil
+}
+
+// plistString returns the <string> value after <key>key</key> in an XML
+// property list, or "".
+func plistString(plist, key string) string {
+	_, rest, ok := strings.Cut(plist, "<key>"+key+"</key>")
+	if !ok {
+		return ""
+	}
+	rest = strings.TrimLeft(rest, " \t\r\n")
+	v, ok := strings.CutPrefix(rest, "<string>")
+	if !ok {
+		return ""
+	}
+	v, _, ok = strings.Cut(v, "</string>")
+	if !ok {
+		return ""
+	}
+	return v
+}
+
 // pitRamdisk reads the mount at dir. mounted is true when dir is a mount
-// point. ours is true when the mount is HFS+ on a device of a ram:// image
-// in hdiutil info.
-func pitRamdisk(ctx context.Context, x Exec, dir string) (dev string, mounted, ours bool, err error) {
+// point. ours is true only when the manifest has a ramdisk entry for dir
+// and the device, and the device agrees with it: a ram:// image with the
+// recorded size, no partitions, and the volume name of pit. img is the
+// image when ours is true.
+func pitRamdisk(ctx context.Context, x Exec, dir, manifest string) (dev string, mounted, ours bool, img ramImage, err error) {
 	m, err := statMount(dir)
 	if err != nil || m.On != dir {
-		return "", false, false, nil // not a mount point
+		return "", false, false, img, nil // not a mount point
 	}
 	if m.Type != "hfs" || !ramDevice.MatchString(m.From) {
-		return m.From, true, false, nil
+		return m.From, true, false, img, nil
+	}
+	man, err := readManifest(manifest)
+	if err != nil {
+		return m.From, true, false, img, nil // no entry, so not a RAM disk of pit
+	}
+	var entry *Change
+	for i, ch := range man.Changes {
+		if ch.Kind == changeRamdisk && ch.Target == dir && ch.Device == m.From {
+			entry = &man.Changes[i]
+		}
+	}
+	if entry == nil {
+		return m.From, true, false, img, nil
 	}
 	info, err := x.Output(ctx, "hdiutil", "info")
 	if err != nil {
-		return m.From, true, false, fmt.Errorf("hdiutil info failed")
+		return m.From, true, false, img, fmt.Errorf("hdiutil info failed")
 	}
-	return m.From, true, ramImages(string(info))[m.From], nil
+	img, ok := ramImages(string(info))[m.From]
+	if !ok || img.Partitioned || img.Sectors != entry.Sectors || entry.Volume != ramVolume {
+		return m.From, true, false, img, nil
+	}
+	name, err := volumeName(ctx, x, m.From)
+	if err != nil {
+		return m.From, true, false, img, err
+	}
+	return m.From, true, name == ramVolume, img, nil
 }
 
 // applyRamdisk makes a RAM disk on macOS and mounts it on t.Dir. It is the
@@ -103,15 +182,18 @@ func applyRamdisk(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Res
 		return Result{"ramdisk", "skipped", fmt.Sprintf("%d MiB is more than 50 %% of the memory (%d MiB)", t.SizeMB, memMB)}
 	}
 	// A second call must not stack a second RAM disk on the first one.
-	dev, mounted, ours, err := pitRamdisk(ctx, x, t.Dir)
+	// pit accepts only a RAM disk that its manifest records.
+	sectors := int64(t.SizeMB) * 2048 // one MiB has 2048 sectors of 512 bytes
+	dev, mounted, ours, img, err := pitRamdisk(ctx, x, t.Dir, manifest)
 	switch {
 	case err != nil:
 		return Result{"ramdisk", "failed", "cannot read the mount of " + t.Dir + ": " + err.Error()}
 	case mounted && ours:
-		if err := addChange(manifest, Change{Kind: changeRamdisk, Target: t.Dir, Device: dev}); err != nil {
-			return Result{"ramdisk", "failed", "cannot write the revert manifest: " + err.Error()}
+		note := ""
+		if img.Sectors != sectors {
+			note = fmt.Sprintf("; size stays %d MiB", img.Sectors/2048)
 		}
-		return Result{"ramdisk", "applied", t.Dir + " is already a RAM disk (device " + dev + ")"}
+		return Result{"ramdisk", "applied", t.Dir + " is already a RAM disk of pit (device " + dev + ")" + note}
 	case mounted:
 		return Result{"ramdisk", "skipped", t.Dir + " is already a mount point; pit does not mount on it"}
 	}
@@ -131,8 +213,7 @@ func applyRamdisk(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Res
 		}
 	}
 
-	// One sector has 512 bytes, so one MiB has 2048 sectors.
-	out, err = x.Output(ctx, "hdiutil", "attach", "-nomount", fmt.Sprintf("ram://%d", t.SizeMB*2048))
+	out, err = x.Output(ctx, "hdiutil", "attach", "-nomount", fmt.Sprintf("ram://%d", sectors))
 	dev = ""
 	if f := strings.Fields(strings.TrimSpace(string(out))); len(f) > 0 {
 		dev = f[0]
@@ -146,7 +227,7 @@ func applyRamdisk(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Res
 		undoDirs()
 		return Result{"ramdisk", "failed", "hdiutil attach gave no RAM device for " + t.Dir + note}
 	}
-	ch := Change{Kind: changeRamdisk, Target: t.Dir, Device: dev}
+	ch := Change{Kind: changeRamdisk, Target: t.Dir, Device: dev, Sectors: sectors, Volume: ramVolume}
 	if err := addChange(manifest, ch); err != nil {
 		note := detach(ctx, x, dev, "")
 		undoDirs()
@@ -161,7 +242,7 @@ func applyRamdisk(ctx context.Context, x Exec, t TmpfsSpec, manifest string) Res
 		}
 		return Result{"ramdisk", "failed", step + " failed for " + t.Dir + note}
 	}
-	if err := x.Run(ctx, "newfs_hfs", "-v", "pitcrew", dev); err != nil {
+	if err := x.Run(ctx, "newfs_hfs", "-v", ramVolume, dev); err != nil {
 		return fail("newfs_hfs", "")
 	}
 	if err := x.Run(ctx, "sudo", "-n", "mount", "-t", "hfs", "-o", "noatime,nobrowse", dev, t.Dir); err != nil {

@@ -24,8 +24,9 @@ const (
 	changeUnmask = "unmask" // Target is a unit of HygieneUnits
 	changeUmount = "umount" // Target is a directory with a tmpfs of pit
 	changeRmdir  = "rmdir"  // Target is a mount point that pit made
-	// changeRamdisk: Target is the mount point of a macOS RAM disk, and
-	// Device is the device that pit attached.
+	// changeRamdisk: Target is the mount point of a macOS RAM disk. Device
+	// is the device that pit attached, Sectors is its size in 512-byte
+	// sectors, and Volume is the HFS+ volume name that pit gave it.
 	changeRamdisk = "ramdisk"
 	// changeSpotlight: Target is a macOS volume where pit stopped Spotlight
 	// indexing.
@@ -34,9 +35,11 @@ const (
 
 // Change is one host change that pit made and that --revert can undo.
 type Change struct {
-	Kind   string `json:"kind"`
-	Target string `json:"target"`
-	Device string `json:"device,omitempty"`
+	Kind    string `json:"kind"`
+	Target  string `json:"target"`
+	Device  string `json:"device,omitempty"`
+	Sectors int64  `json:"sectors,omitempty"`
+	Volume  string `json:"volume,omitempty"`
 }
 
 type manifest struct {
@@ -285,9 +288,22 @@ func mountedOn(mountText, dev string) string {
 	return ""
 }
 
+// partitionMounted reports whether a partition of dev (dev followed by "s"
+// and a digit) is in the text of mount.
+func partitionMounted(mountText, dev string) bool {
+	for _, line := range strings.Split(mountText, "\n") {
+		rest, ok := strings.CutPrefix(line, dev+"s")
+		if ok && rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 // revertRamdisk unmounts and detaches a RAM disk that pit made. It acts only
-// on a device of a ram:// image in hdiutil info that is mounted on the
-// recorded folder or is not mounted.
+// on a device that agrees with the entry: a ram:// image in hdiutil info
+// with the recorded size, no partitions, and the volume name of pit. The
+// device must be mounted on the recorded folder or not mounted.
 func revertRamdisk(ctx context.Context, x Exec, ch Change) Result {
 	const a = "revert_ramdisk"
 	if !filepath.IsAbs(ch.Target) || filepath.Clean(ch.Target) != ch.Target {
@@ -296,20 +312,35 @@ func revertRamdisk(ctx context.Context, x Exec, ch Change) Result {
 	if !ramDevice.MatchString(ch.Device) {
 		return Result{a, "skipped", "entry dropped: " + quoteTarget(ch.Device) + " is not a disk device"}
 	}
+	if ch.Sectors <= 0 || ch.Volume != ramVolume {
+		return Result{a, "skipped", "entry dropped: the entry for " + ch.Device + " has no size or no volume name of pit"}
+	}
 	info, err := x.Output(ctx, "hdiutil", "info")
 	if err != nil {
 		return Result{a, "failed", "cannot read hdiutil info"}
 	}
-	if !ramImages(string(info))[ch.Device] {
+	img, ok := ramImages(string(info))[ch.Device]
+	switch {
+	case !ok:
 		return Result{a, "skipped", ch.Device + " is not an attached RAM disk"}
+	case img.Partitioned:
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " has partitions; pit did not make it"}
+	case img.Sectors != ch.Sectors:
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " has another size; pit did not make it"}
 	}
 	mt, err := x.Output(ctx, "mount")
 	if err != nil {
 		return Result{a, "failed", "cannot read the mount table"}
 	}
+	if partitionMounted(string(mt), ch.Device) {
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " has partitions; pit did not make it"}
+	}
 	on := mountedOn(string(mt), ch.Device)
 	if on != "" && on != ch.Target {
 		return Result{a, "skipped", "entry dropped: " + ch.Device + " is mounted on " + on + ", not on " + ch.Target}
+	}
+	if name, err := volumeName(ctx, x, ch.Device); err != nil || name != ramVolume {
+		return Result{a, "skipped", "entry dropped: " + ch.Device + " has no volume named " + ramVolume + "; pit did not make it"}
 	}
 	if on != "" {
 		if err := x.Run(ctx, "sudo", "-n", "umount", ch.Target); err != nil {

@@ -13,31 +13,76 @@ import (
 	"github.com/pitcrew-ci/pit/internal/ci"
 )
 
-// hdiutilInfo is a text of hdiutil info with one RAM disk (/dev/disk4) and
-// one disk image file (/dev/disk5). The form is from the hdiutil manual
-// page and memory, not from a macOS run.
-const hdiutilInfo = `framework       : 685.40.1
-driver          : 10.2v1
-images          :
+// hdiutilInfo is the text of hdiutil info on macos-15 arm64 (CI run
+// 47240301052): one system Cryptex image (/dev/disk3, /dev/disk4 with a
+// partition) and the RAM disk of pit (/dev/disk5, 524288 sectors).
+const hdiutilInfo = `framework       : 671.140.2.703.1
+driver          : 671.140.2.703.1
+images          : 2
+================================================
+image-path      : /System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/AssetData/Restore/SECUREPKITRUSTSTOREASSETS_SECUREPKITRUSTSTORE_Cryptex.dmg
+image-alias     : /System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/AssetData/Restore/SECUREPKITRUSTSTOREASSETS_SECUREPKITRUSTSTORE_Cryptex.dmg
+shadow-path     : <none>
+icon-path       : <none>
+image-type      : <unknown>
+system-image    : false
+blockcount      : 8192
+blocksize       : 512
+writeable       : TRUE
+autodiskmount   : <unknown>
+removable       : TRUE
+image-encrypted : <false>
+mounting user   : root
+mounting mode   : <unknown>
+process ID      : <in-kernel>
+framework name  : DiskImages
+/dev/disk3		
+/dev/disk4	EF57347C-0000-11AA-AA11-00306543ECAC	
+/dev/disk4s1	41504653-0000-11AA-AA11-00306543ECAC	/System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/.AssetData
 ================================================
 image-path      : ram://524288
-image-alias     :
 shadow-path     : <none>
+icon-path       : /System/Library/PrivateFrameworks/DiskImages.framework/Resources/CDiskImage.icns
 image-type      : read/write
-system-image    : TRUE
+system-image    : false
 blockcount      : 524288
 blocksize       : 512
 writeable       : TRUE
+autodiskmount   : false
 removable       : TRUE
 image-encrypted : false
 mounting user   : runner
-process ID      : 1234
-/dev/disk4	                               	/private/tmp/pit-ram
-================================================
-image-path      : /Users/runner/x.dmg
-/dev/disk5	GUID_partition_scheme
-/dev/disk5s1	Apple_HFS	/Volumes/x
+mounting mode   : <unknown>
+process ID      : 2626
+framework name  : DiskImages
+/dev/disk5		/private/tmp/pit-ram
 `
+
+// diskutilPlist is a part of the text of diskutil info -plist for the RAM
+// disk of pit. The form is from the diskutil manual page. CI prints the real
+// text (macos-e2e, "diskutil info -plist").
+const diskutilPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DeviceIdentifier</key>
+	<string>disk5</string>
+	<key>FilesystemType</key>
+	<string>hfs</string>
+	<key>VolumeName</key>
+	<string>pitcrew</string>
+</dict>
+</plist>
+`
+
+// attachText is the text of hdiutil attach -nomount on macos-15 (od -c in
+// CI run 47240301052): the device, spaces, a tab, spaces, a tab.
+const attachText = "/dev/disk4" + "          " + "\t" + "                             " + "\t\n"
+
+// pitEntry is the manifest entry of the RAM disk in hdiutilInfo.
+func pitEntry(dir string) Change {
+	return Change{Kind: "ramdisk", Target: dir, Device: "/dev/disk5", Sectors: 524288, Volume: "pitcrew"}
+}
 
 // ramExec returns a fake Exec for a host with 7 GiB of memory. hdiutil
 // attach prints dev.
@@ -46,6 +91,7 @@ func ramExec(dev string) *fakeExec {
 		"sysctl -n hw.memsize":                 "7516192768\n",
 		"hdiutil attach -nomount ram://524288": dev,
 		"hdiutil info":                         hdiutilInfo,
+		"diskutil info -plist /dev/disk5":      diskutilPlist,
 	}}
 }
 
@@ -80,7 +126,7 @@ func ramDir(t *testing.T) (dir, manifest string) {
 func TestRamdiskCommands(t *testing.T) {
 	setup(t, false)
 	dir := filepath.Join(resolveDir(t.TempDir()), "ram")
-	x := ramExec("/dev/disk4          \t\n")
+	x := ramExec(attachText)
 	o := Options{Profile: "fast", Nosync: "off", OS: "macos", Tmpfs: []TmpfsSpec{{dir, 256}}, AllowPersistent: true}
 	res, err := Run(context.Background(), ci.Context{}, o, x, t.TempDir(), &strings.Builder{})
 	if err != nil {
@@ -101,7 +147,7 @@ func TestRamdiskCommands(t *testing.T) {
 		t.Fatalf("results %+v", res)
 	}
 	// The folder entry comes first, so revert removes the folder after the RAM disk.
-	wantCh := []Change{{Kind: "rmdir", Target: dir}, {Kind: "ramdisk", Target: dir, Device: "/dev/disk4"}}
+	wantCh := []Change{{Kind: "rmdir", Target: dir}, {Kind: "ramdisk", Target: dir, Device: "/dev/disk4", Sectors: 524288, Volume: "pitcrew"}}
 	if got := readChanges(t, stateManifest()); !reflect.DeepEqual(got, wantCh) {
 		t.Fatalf("manifest %+v", got)
 	}
@@ -170,7 +216,7 @@ func TestRamdiskDetachFails(t *testing.T) {
 	}
 	// The entry stays for revert.
 	got := readChanges(t, mf)
-	if len(got) != 2 || got[1] != (Change{Kind: "ramdisk", Target: dir, Device: "/dev/disk4"}) {
+	if len(got) != 2 || got[1] != (Change{Kind: "ramdisk", Target: dir, Device: "/dev/disk4", Sectors: 524288, Volume: "pitcrew"}) {
 		t.Fatalf("manifest %+v", got)
 	}
 }
@@ -216,32 +262,82 @@ func TestRamdiskBadDevice(t *testing.T) {
 func TestRamdiskSecondCall(t *testing.T) {
 	dir, mf := ramDir(t)
 	os.Mkdir(dir, 0o755)
-	fakeMount(t, mountPoint{On: dir, Type: "hfs", From: "/dev/disk4"})
+	fakeMount(t, mountPoint{On: dir, Type: "hfs", From: "/dev/disk5"})
+	if err := addChange(mf, pitEntry(dir)); err != nil {
+		t.Fatal(err)
+	}
 	x := ramExec("/dev/disk9\n")
 	r := applyRamdisk(context.Background(), x, TmpfsSpec{dir, 256}, mf)
-	if r != (Result{"ramdisk", "applied", dir + " is already a RAM disk (device /dev/disk4)"}) {
+	if r != (Result{"ramdisk", "applied", dir + " is already a RAM disk of pit (device /dev/disk5)"}) {
 		t.Fatalf("result %+v", r)
 	}
-	if want := []string{"sysctl -n hw.memsize", "hdiutil info"}; !reflect.DeepEqual(x.calls, want) {
+	if want := []string{"sysctl -n hw.memsize", "hdiutil info", "diskutil info -plist /dev/disk5"}; !reflect.DeepEqual(x.calls, want) {
 		t.Fatalf("calls %v", x.calls)
 	}
-	if got := readChanges(t, mf); len(got) != 1 || got[0] != (Change{Kind: "ramdisk", Target: dir, Device: "/dev/disk4"}) {
+	if got := readChanges(t, mf); len(got) != 1 || got[0] != pitEntry(dir) {
 		t.Fatalf("manifest %+v", got)
 	}
-
-	// An HFS+ mount of a disk image file is not a RAM disk of pit.
-	fakeMount(t, mountPoint{On: dir, Type: "hfs", From: "/dev/disk5"})
+	// Another size: the RAM disk stays, and the reason says so.
 	x = ramExec("/dev/disk9\n")
-	r = applyRamdisk(context.Background(), x, TmpfsSpec{dir, 256}, filepath.Join(t.TempDir(), "m.json"))
-	if r.Result != "skipped" || !strings.Contains(r.Reason, "already a mount point") {
-		t.Fatalf("other hfs: %+v", r)
+	r = applyRamdisk(context.Background(), x, TmpfsSpec{dir, 2048}, mf)
+	if r.Result != "applied" || !strings.HasSuffix(r.Reason, "; size stays 256 MiB") {
+		t.Fatalf("size: %+v", r)
 	}
-	// Another file system: refused, no command.
-	fakeMount(t, mountPoint{On: dir, Type: "apfs", From: "/dev/disk3s5"})
-	x = ramExec("/dev/disk9\n")
-	r = applyRamdisk(context.Background(), x, TmpfsSpec{dir, 256}, mf)
-	if r.Result != "skipped" || len(x.calls) != 1 {
-		t.Fatalf("apfs: %+v, calls %v", r, x.calls)
+}
+
+func TestRamdiskForeignMount(t *testing.T) {
+	dir, _ := ramDir(t)
+	os.Mkdir(dir, 0o755)
+	other := pitEntry(dir)
+	other.Sectors = 2048
+	named := diskutilPlist
+	cases := []struct {
+		name  string
+		mount mountPoint
+		entry *Change
+		plist string
+	}{
+		// A RAM disk of the user or of another tool: no manifest entry.
+		{"no entry", mountPoint{On: dir, Type: "hfs", From: "/dev/disk5"}, nil, named},
+		// The device number is reused by a RAM disk of another size.
+		{"other size", mountPoint{On: dir, Type: "hfs", From: "/dev/disk5"}, &other, named},
+		// The volume name is not the name that pit gives.
+		{"other name", mountPoint{On: dir, Type: "hfs", From: "/dev/disk5"}, nil, strings.Replace(named, "<string>pitcrew</string>", "<string>cache</string>", 1)},
+		// An HFS+ volume of a disk image file with partitions.
+		{"disk image", mountPoint{On: dir, Type: "hfs", From: "/dev/disk4"}, nil, named},
+		{"apfs", mountPoint{On: dir, Type: "apfs", From: "/dev/disk3s5"}, nil, named},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mf := filepath.Join(t.TempDir(), ManifestName)
+			e := c.entry
+			if c.name == "other name" || c.name == "disk image" {
+				pe := pitEntry(dir)
+				pe.Device = c.mount.From
+				e = &pe
+			}
+			if e != nil {
+				if err := addChange(mf, *e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := readChanges(t, mf)
+			fakeMount(t, c.mount)
+			x := ramExec("/dev/disk9\n")
+			x.outputs["diskutil info -plist /dev/disk5"] = c.plist
+			r := applyRamdisk(context.Background(), x, TmpfsSpec{dir, 256}, mf)
+			if r != (Result{"ramdisk", "skipped", dir + " is already a mount point; pit does not mount on it"}) {
+				t.Fatalf("result %+v", r)
+			}
+			if got := readChanges(t, mf); !reflect.DeepEqual(got, before) {
+				t.Fatalf("manifest changed: %+v", got)
+			}
+			for _, call := range x.calls {
+				if strings.HasPrefix(call, "hdiutil attach") || strings.HasPrefix(call, "sudo") {
+					t.Fatalf("calls %v", x.calls)
+				}
+			}
+		})
 	}
 }
 
@@ -257,8 +353,23 @@ func TestRamdiskPersistentRunner(t *testing.T) {
 
 func TestRamImages(t *testing.T) {
 	got := ramImages(hdiutilInfo)
-	if !reflect.DeepEqual(got, map[string]bool{"/dev/disk4": true}) {
+	if !reflect.DeepEqual(got, map[string]ramImage{"/dev/disk5": {Sectors: 524288}}) {
 		t.Fatalf("%v", got)
+	}
+	// A ram:// image with a partition map is not a RAM disk of pit.
+	parted := strings.Replace(hdiutilInfo, "/dev/disk5\t\t/private/tmp/pit-ram",
+		"/dev/disk5\tGUID_partition_scheme\t\n/dev/disk5s1\tApple_HFS\t/Volumes/x", 1)
+	if got := ramImages(parted); !got["/dev/disk5"].Partitioned {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestPlistString(t *testing.T) {
+	if got := plistString(diskutilPlist, "VolumeName"); got != "pitcrew" {
+		t.Fatalf("%q", got)
+	}
+	if got := plistString(diskutilPlist, "MountPoint"); got != "" {
+		t.Fatalf("%q", got)
 	}
 }
 
@@ -273,14 +384,18 @@ func TestMountedOn(t *testing.T) {
 	}
 }
 
-const mountText = "/dev/disk4 on /private/tmp/pit-ram (hfs, local, nodev, nosuid, noatime, nobrowse, mounted by runner)\n"
+// mountText is a line of mount on macos-15 (CI run 47240301052).
+const mountText = "/dev/disk5 on /private/tmp/pit-ram (hfs, local, noatime, nobrowse)\n"
 
 func revertExec(info, mount string) *fakeExec {
-	return &fakeExec{outputs: map[string]string{"hdiutil info": info, "mount": mount}}
+	return &fakeExec{outputs: map[string]string{"hdiutil info": info, "mount": mount, "diskutil info -plist /dev/disk5": diskutilPlist}}
 }
 
 func TestRevertRamdisk(t *testing.T) {
-	entry := `{"version":1,"changes":[{"kind":"ramdisk","target":"/private/tmp/pit-ram","device":"/dev/disk4"}]}`
+	entry := `{"version":1,"changes":[{"kind":"ramdisk","target":"/private/tmp/pit-ram","device":"/dev/disk5","sectors":524288,"volume":"pitcrew"}]}`
+	parted := strings.Replace(hdiutilInfo, "/dev/disk5\t\t/private/tmp/pit-ram",
+		"/dev/disk5\tGUID_partition_scheme\t\n/dev/disk5s1\tApple_HFS\t", 1)
+	read := []string{"hdiutil info", "mount", "diskutil info -plist /dev/disk5"}
 	cases := []struct {
 		name   string
 		entry  string
@@ -290,19 +405,36 @@ func TestRevertRamdisk(t *testing.T) {
 		kept   bool
 	}{
 		{"mounted", entry, revertExec(hdiutilInfo, mountText), "applied",
-			[]string{"hdiutil info", "mount", "sudo -n umount /private/tmp/pit-ram", "hdiutil detach /dev/disk4"}, false},
+			append(read[:3:3], "sudo -n umount /private/tmp/pit-ram", "hdiutil detach /dev/disk5"), false},
 		{"not mounted", entry, revertExec(hdiutilInfo, ""), "applied",
-			[]string{"hdiutil info", "mount", "hdiutil detach /dev/disk4"}, false},
+			append(read[:3:3], "hdiutil detach /dev/disk5"), false},
 		{"not a RAM disk", entry, revertExec("", mountText), "skipped", []string{"hdiutil info"}, false},
-		{"mounted elsewhere", entry, revertExec(hdiutilInfo, "/dev/disk4 on /Volumes/other (hfs, local)\n"), "skipped",
+		{"mounted elsewhere", entry, revertExec(hdiutilInfo, "/dev/disk5 on /Volumes/other (hfs, local)\n"), "skipped",
 			[]string{"hdiutil info", "mount"}, false},
-		{"bad device", strings.Replace(entry, "/dev/disk4", "/dev/../disk4", 1), revertExec(hdiutilInfo, mountText), "skipped", nil, false},
+		{"reused number", strings.Replace(entry, "524288", "2048", 1), revertExec(hdiutilInfo, ""), "skipped",
+			[]string{"hdiutil info"}, false},
+		{"partitions in hdiutil info", entry, revertExec(parted, ""), "skipped", []string{"hdiutil info"}, false},
+		{"partition mounted", entry, revertExec(hdiutilInfo, "/dev/disk5s1 on /Volumes/x (hfs, local)\n"), "skipped",
+			[]string{"hdiutil info", "mount"}, false},
+		{"other volume name", entry, func() *fakeExec {
+			x := revertExec(hdiutilInfo, "")
+			x.outputs["diskutil info -plist /dev/disk5"] = strings.Replace(diskutilPlist, "pitcrew", "cache", 1)
+			return x
+		}(), "skipped", read, false},
+		{"diskutil fails", entry, func() *fakeExec {
+			x := revertExec(hdiutilInfo, "")
+			delete(x.outputs, "diskutil info -plist /dev/disk5")
+			return x
+		}(), "skipped", read, false},
+		{"old entry", `{"version":1,"changes":[{"kind":"ramdisk","target":"/private/tmp/pit-ram","device":"/dev/disk5"}]}`,
+			revertExec(hdiutilInfo, mountText), "skipped", nil, false},
+		{"bad device", strings.Replace(entry, "/dev/disk5", "/dev/../disk5", 1), revertExec(hdiutilInfo, mountText), "skipped", nil, false},
 		{"relative folder", strings.Replace(entry, "/private/tmp/pit-ram", "tmp/x", 1), revertExec(hdiutilInfo, mountText), "skipped", nil, false},
 		{"detach fails", entry, func() *fakeExec {
 			x := revertExec(hdiutilInfo, mountText)
 			x.failOn = "hdiutil detach"
 			return x
-		}(), "failed", []string{"hdiutil info", "mount", "sudo -n umount /private/tmp/pit-ram", "hdiutil detach /dev/disk4"}, true},
+		}(), "failed", append(read[:3:3], "sudo -n umount /private/tmp/pit-ram", "hdiutil detach /dev/disk5"), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
