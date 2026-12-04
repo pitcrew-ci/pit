@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,13 @@ import (
 	"github.com/pitcrew-ci/pit/internal/fetch"
 	"github.com/pitcrew-ci/pit/internal/otlpout"
 )
+
+// TestMain makes Run use the Linux rules when a test does not set
+// Options.OS, also on a macOS host.
+func TestMain(m *testing.M) {
+	hostGOOS = "linux"
+	os.Exit(m.Run())
+}
 
 // The mount options hold the user and group of the test process.
 var uid, gid = fmt.Sprint(os.Getuid()), fmt.Sprint(os.Getgid())
@@ -384,6 +392,9 @@ func TestChecksumMismatchInRun(t *testing.T) {
 }
 
 func TestStaticCheck(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the static check reads ELF files")
+	}
 	dir := t.TempDir()
 	src := filepath.Join(dir, "main.go")
 	os.WriteFile(src, []byte("package main\nfunc main(){}\n"), 0o644)
@@ -439,6 +450,9 @@ func TestResultsLogged(t *testing.T) {
 }
 
 func TestStrictIgnoresStaticCheckAndGuard(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the static check reads ELF files")
+	}
 	setup(t, false)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "main.go")

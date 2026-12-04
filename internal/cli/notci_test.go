@@ -111,7 +111,8 @@ func fakeRelease(t *testing.T) {
 func runUndercut(t *testing.T) string {
 	t.Helper()
 	var out bytes.Buffer
-	o := undercut.Options{Profile: "fast", Nosync: "count", Version: "test"}
+	// The Linux rules, also on a macOS host.
+	o := undercut.Options{Profile: "fast", Nosync: "count", Version: "test", OS: "linux"}
 	if _, err := undercut.Run(context.Background(), ci.Detect(os.Getenv), o, undercut.OSExec{}, "/", &out); err != nil {
 		t.Fatal(err)
 	}

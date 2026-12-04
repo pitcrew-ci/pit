@@ -20,6 +20,10 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 )
 
+// hostGOOS is the Go system name of pit. Tests set it, so that the tests
+// of the Linux rules also pass on a macOS host.
+var hostGOOS = runtime.GOOS
+
 // OSExec runs real commands with os/exec.
 type OSExec struct{}
 
@@ -59,7 +63,7 @@ func Run(ctx context.Context, c ci.Context, o Options, x Exec, fsRoot string, ou
 		fsRoot = "/"
 	}
 	if o.OS == "" {
-		o.OS = TargetOS(c, runtime.GOOS)
+		o.OS = TargetOS(c, hostGOOS)
 	}
 	var results []Result
 

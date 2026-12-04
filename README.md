@@ -17,6 +17,24 @@ Use one of these ways.
 - Use the image `ghcr.io/pitcrew-ci/pit:<version>` (or `:latest`). It
   supports `linux/amd64` and `linux/arm64`.
 
+## macOS
+
+On macOS, pit makes these changes:
+
+- `pit undercut` downloads the macOS libnosync and runs a load self-test. It
+  writes `PIT_NOSYNC_LIB`, `NOSYNC_MODE` and `NOSYNC_DIR`. It never writes
+  `DYLD_INSERT_LIBRARIES` for the job, because some system programs stop with
+  it on Apple silicon.
+- `pit undercut exec -- COMMAND` starts one program with the library, for
+  example `postgres` or a Go test binary
+  (`go test -exec "pit undercut exec --" ./...`). The programs that it starts
+  do not get the library.
+- `--tmpfs DIR:SIZE` makes a RAM disk. `--hygiene` stops Spotlight indexing.
+- `pit garage preset NAME --format brew` starts a database with Homebrew,
+  with the CI settings in its config file.
+
+See <https://pitcrew-ci.dev> for the limits.
+
 ## Commands
 
 ### pit undercut
