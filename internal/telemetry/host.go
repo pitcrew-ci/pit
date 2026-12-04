@@ -47,7 +47,7 @@ func OSHost() Host {
 			ctx, cancel := context.WithTimeout(ctx, DockerInfoTimeout)
 			defer cancel()
 			out, err := exec.CommandContext(ctx, bin, "info", "--format",
-				"{{.Driver}} {{json .DriverStatus}}").Output()
+				"{{.Driver}} {{json .DriverStatus}} {{json .ServerVersion}}").Output()
 			return string(out), err
 		},
 	}
@@ -62,11 +62,73 @@ func DoctorHost(ctx context.Context, probe map[string]any, h Host) []Finding {
 	if k, _ := dig(probe, "meta", "runner_os").(string); k != "" && k != "Linux" {
 		return nil
 	}
+	if h.DockerInfo != nil {
+		h.DockerInfo = onceInfo(h.DockerInfo)
+	}
 	var out []Finding
 	out = append(out, rootMountFindings(h)...)
 	out = append(out, dpkgFindings(h)...)
 	out = append(out, dockerStoreFindings(ctx, probe, h)...)
+	out = append(out, dockerAPIFindings(ctx, probe, h)...)
 	return out
+}
+
+// onceInfo runs docker info at most one time and keeps the result.
+func onceInfo(f func(context.Context) (string, error)) func(context.Context) (string, error) {
+	var done bool
+	var out string
+	var err error
+	return func(ctx context.Context) (string, error) {
+		if !done {
+			out, err = f(ctx)
+			done = true
+		}
+		return out, err
+	}
+}
+
+// dockerAPIFindings reports a Docker server older than 25.0 (API 1.44).
+// Such a server refuses the health start interval of pit garage preset.
+func dockerAPIFindings(ctx context.Context, probe map[string]any, h Host) []Finding {
+	v, _ := dig(probe, "containers", "docker_server").(string)
+	if v == "" && h.DockerInfo != nil {
+		if raw, err := h.DockerInfo(ctx); err == nil {
+			v = dockerInfoVersion(raw)
+		}
+	}
+	major, ok := leadingInt(v)
+	if !ok || major >= 25 {
+		return nil
+	}
+	return []Finding{{"docker_api_old", "INFO",
+		"The Docker server is " + v + ". It is older than 25.0 (API 1.44) and refuses --health-start-interval.",
+		"Use --no-start-interval in pit garage preset."}}
+}
+
+// leadingInt reads the number at the start of a version text.
+func leadingInt(v string) (int, bool) {
+	n, i := 0, 0
+	for i < len(v) && v[i] >= '0' && v[i] <= '9' && i < 6 {
+		n = n*10 + int(v[i]-'0')
+		i++
+	}
+	if i == 0 || (i < len(v) && v[i] != '.') {
+		return 0, false
+	}
+	return n, true
+}
+
+// dockerInfoVersion reads the server version, the third value of the
+// output "<driver> <json DriverStatus> <json ServerVersion>".
+func dockerInfoVersion(raw string) string {
+	_, rest, _ := strings.Cut(strings.TrimSpace(raw), " ")
+	dec := json.NewDecoder(bytes.NewBufferString(rest))
+	var status any
+	var version string
+	if dec.Decode(&status) != nil || dec.Decode(&version) != nil {
+		return ""
+	}
+	return version
 }
 
 // rootMountFindings reads /proc/self/mountinfo. It does not run a command.
@@ -205,7 +267,7 @@ func dockerStoreFindings(ctx context.Context, probe map[string]any, h Host) []Fi
 		"The storage driver and the image store change the cost of image pulls and builds."}}
 }
 
-// parseDockerInfo reads the output "<driver> <json DriverStatus>".
+// parseDockerInfo reads the output "<driver> <json DriverStatus> ...".
 func parseDockerInfo(raw string) (driver string, containerd bool) {
 	raw = strings.TrimSpace(raw)
 	driver, rest, _ := strings.Cut(raw, " ")
