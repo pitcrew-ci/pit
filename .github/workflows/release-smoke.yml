@@ -4,9 +4,18 @@ name: release-smoke
 # GitHub release, checks it against checksums.txt, and runs it on real runners
 # and with real services. ci.yml never runs the released binary.
 
+# release.yml calls this workflow after each release. A release that a
+# workflow makes with GITHUB_TOKEN starts no "release" event, so the
+# "release" trigger alone does not run.
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      version:
+        description: "The pit version to check, as x.y.z (no v)"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:

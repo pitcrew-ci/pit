@@ -117,3 +117,12 @@ jobs:
           if [ -n "$DOCKERHUB_USERNAME" ]; then check "$DOCKERHUB_IMAGE"; fi
           if [ -n "$QUAY_USERNAME" ]; then check "$QUAY_IMAGE"; fi
           exit "$status"
+
+  smoke:
+    # Test the released binary on real runners and with real services.
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
