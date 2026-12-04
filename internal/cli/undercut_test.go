@@ -121,6 +121,30 @@ func TestUndercutExecHelp(t *testing.T) {
 	}
 }
 
+func TestUndercutExecHelpNamesSeccomp(t *testing.T) {
+	out, err := runRoot(t, "undercut", "exec", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--seccomp", "no_new_privs", "PIT_SECCOMP=skip", `go test -exec "pit undercut exec --seccomp --" ./...`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help lacks %s:\n%s", want, out)
+		}
+	}
+}
+
+// A program that is not found stops pit before the install. Thus the test
+// process gets no filter.
+func TestUndercutExecSeccompNotFound(t *testing.T) {
+	t.Setenv("PIT_DIR", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PIT_SECCOMP", "skip")
+	if _, err := runRoot(t, "undercut", "exec", "--seccomp", "--", "no-such-program-xyz"); err == nil || ExitCode(err) != 127 {
+		t.Fatalf("err = %v, want exit code 127", err)
+	}
+	checkNoFilter(t)
+}
+
 func TestUndercutExecFolder(t *testing.T) {
 	t.Setenv("PIT_DIR", t.TempDir())
 	if _, err := runRoot(t, "undercut", "exec", "--", t.TempDir()); err == nil || ExitCode(err) != 126 {

@@ -5,11 +5,13 @@ package undercut
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/pitcrew-ci/pit/internal/ci"
@@ -314,5 +316,89 @@ func TestSeccompPermit(t *testing.T) {
 	}
 	if ok, r := SeccompPermit("linux", "riscv64", []string{"PIT_SECCOMP=skip"}); ok || r != "no seccomp filter for linux/riscv64" {
 		t.Fatalf("riscv64: %v %q", ok, r)
+	}
+}
+
+// fakeInstall gives an installer that returns mode and err and counts its
+// calls.
+func fakeInstall(mode string, err error) (func() (string, error), *int) {
+	n := 0
+	return func() (string, error) {
+		n++
+		return mode, err
+	}, &n
+}
+
+var permit = []string{"PIT_SECCOMP=skip"}
+
+func wantExec(t *testing.T, r Result, result, reason string) {
+	t.Helper()
+	if r.Action != "exec" || r.Result != result || r.Reason != reason {
+		t.Fatalf("result = %+v, want exec %s %q", r, result, reason)
+	}
+}
+
+func TestExecSeccompAppliedNamesMode(t *testing.T) {
+	install, n := fakeInstall("no_new_privs", nil)
+	r, stop := ExecSeccomp("linux", "amd64", permit, install)
+	wantExec(t, r, "applied", "seccomp filter, x86_64, no_new_privs")
+	if stop || *n != 1 {
+		t.Fatalf("stop = %v, calls = %d", stop, *n)
+	}
+}
+
+func TestExecSeccompRootArm(t *testing.T) {
+	install, _ := fakeInstall("root", nil)
+	r, stop := ExecSeccomp("linux", "arm64", permit, install)
+	wantExec(t, r, "applied", "seccomp filter, aarch64, root")
+	if stop {
+		t.Fatal("stop = true")
+	}
+}
+
+func TestExecSeccompNoPermit(t *testing.T) {
+	install, n := fakeInstall("root", nil)
+	r, stop := ExecSeccomp("linux", "amd64", []string{"PIT_SECCOMP=", "PATH=/bin"}, install)
+	wantExec(t, r, "skipped", "seccomp: run pit undercut --seccomp file first")
+	if stop || *n != 0 {
+		t.Fatalf("stop = %v, calls = %d", stop, *n)
+	}
+}
+
+func TestExecSeccompRefused(t *testing.T) {
+	install, _ := fakeInstall("", fmt.Errorf("%w: %v", seccomp.ErrRefused, syscall.EPERM))
+	r, stop := ExecSeccomp("linux", "amd64", permit, install)
+	if r.Action != "exec" || r.Result != "skipped" || !strings.Contains(r.Reason, "the kernel refused the filter: operation not permitted") {
+		t.Fatalf("result = %+v", r)
+	}
+	if stop {
+		t.Fatal("stop = true")
+	}
+}
+
+func TestExecSeccompProbe(t *testing.T) {
+	install, _ := fakeInstall("", seccomp.ErrProbe)
+	r, stop := ExecSeccomp("linux", "amd64", permit, install)
+	wantExec(t, r, "failed", "seccomp: the filter is installed, but fsync(-1) does not return 0")
+	if !stop {
+		t.Fatal("stop = false")
+	}
+}
+
+func TestExecSeccompMacOS(t *testing.T) {
+	install, n := fakeInstall("root", nil)
+	r, stop := ExecSeccomp("macos", "arm64", permit, install)
+	wantExec(t, r, "skipped", "seccomp: the seccomp filter needs Linux")
+	if stop || *n != 0 {
+		t.Fatalf("stop = %v, calls = %d", stop, *n)
+	}
+}
+
+func TestExecSeccompUnsupported(t *testing.T) {
+	install, _ := fakeInstall("", seccomp.ErrUnsupported)
+	r, stop := ExecSeccomp("linux", "amd64", permit, install)
+	wantExec(t, r, "skipped", "seccomp: the seccomp filter needs Linux")
+	if stop {
+		t.Fatal("stop = true")
 	}
 }

@@ -4,6 +4,7 @@ package undercut
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -34,6 +35,26 @@ func SeccompPermit(osName, goarch string, env []string) (ok bool, reason string)
 		return false, "run pit undercut --seccomp file first"
 	}
 	return true, ""
+}
+
+// ExecSeccomp installs the no-sync filter for pit undercut exec --seccomp
+// (spec 4.2 to 4.4). It calls install only when SeccompPermit gives the
+// permit. The action of r is always "exec". stop is true only when the
+// filter is installed but the probe fails: then the command must not start.
+func ExecSeccomp(osName, goarch string, env []string, install func() (string, error)) (r Result, stop bool) {
+	if ok, reason := SeccompPermit(osName, goarch, env); !ok {
+		return Result{"exec", "skipped", "seccomp: " + reason}, false
+	}
+	mode, err := install()
+	switch {
+	case err == nil:
+		return Result{"exec", "applied", "seccomp filter, " + seccomp.ArchName(goarch) + ", " + mode}, false
+	case errors.Is(err, seccomp.ErrProbe):
+		return Result{"exec", "failed", "seccomp: " + err.Error()}, true
+	}
+	// ErrUnsupported, ErrRefused or another error before the install: the
+	// command starts without the filter.
+	return Result{"exec", "skipped", "seccomp: " + err.Error()}, false
 }
 
 var dockerLine = regexp.MustCompile(`^[0-9]+\.[0-9]+`)
