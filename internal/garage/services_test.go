@@ -57,7 +57,7 @@ func TestServicesPostgres(t *testing.T) {
 	if !strings.Contains(s.Options, "--tmpfs /var/lib/postgresql/data:rw,size=512m") {
 		t.Fatal(s.Options)
 	}
-	if !strings.Contains(s.Options, `--health-cmd "pg_isready -U postgres"`) {
+	if !strings.Contains(s.Options, `--health-cmd "pg_isready -U postgres -h 127.0.0.1"`) {
 		t.Fatal(s.Options)
 	}
 	if !strings.Contains(out, "pit garage apply postgres") || !strings.Contains(out, "fsync=off") {
@@ -183,7 +183,7 @@ func TestServicesHostPort(t *testing.T) {
 func TestServicesDBUser(t *testing.T) {
 	_, d := services(t, "postgres", "17", ServicesOptions{DBUser: "app"})
 	s := d.Services["postgres"]
-	if s.Env["POSTGRES_USER"] != "app" || !strings.Contains(s.Options, `"pg_isready -U app"`) {
+	if s.Env["POSTGRES_USER"] != "app" || !strings.Contains(s.Options, `"pg_isready -U app -h 127.0.0.1"`) {
 		t.Fatalf("%+v", s)
 	}
 	_, d = services(t, "postgres", "17", ServicesOptions{})

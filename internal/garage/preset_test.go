@@ -199,7 +199,7 @@ func TestPostgresFormatsGolden(t *testing.T) {
 	// The full text of three formats.
 	want := map[string]string{
 		"docker-args": "--tmpfs /var/lib/postgresql -e POSTGRES_INITDB_ARGS=--no-sync -e POSTGRES_PASSWORD=postgres postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=512MB -c checkpoint_timeout=30min\n",
-		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n            POSTGRES_PASSWORD: postgres\n        healthcheck:\n            interval: 2s\n            retries: 30\n            test:\n                - CMD-SHELL\n                - pg_isready -U postgres\n            timeout: 5s\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
+		"compose":     "# Run ANALYZE after seeding when autovacuum is off.\n# Template databases for tests: see pit garage pg-template.\n# For CI only. Never use these settings in production.\nservices:\n    postgres:\n        command:\n            - -c\n            - fsync=off\n            - -c\n            - synchronous_commit=off\n            - -c\n            - full_page_writes=off\n            - -c\n            - wal_level=minimal\n            - -c\n            - max_wal_senders=0\n            - -c\n            - max_wal_size=512MB\n            - -c\n            - checkpoint_timeout=30min\n        environment:\n            POSTGRES_INITDB_ARGS: --no-sync\n            POSTGRES_PASSWORD: postgres\n        healthcheck:\n            interval: 2s\n            retries: 30\n            test:\n                - CMD-SHELL\n                - pg_isready -U postgres -h 127.0.0.1\n            timeout: 5s\n        image: postgres\n        tmpfs:\n            - /var/lib/postgresql\n",
 		"env":         "POSTGRES_INITDB_ARGS=--no-sync\nPOSTGRES_PASSWORD=postgres\n",
 	}
 	p, _ := Get("postgres", "")
@@ -361,5 +361,34 @@ func TestDBUserInComposeAndDockerArgs(t *testing.T) {
 	}
 	if _, err := FormatWith(p, "compose", FormatOptions{DBUser: "a b"}); err == nil {
 		t.Fatal("bad user accepted")
+	}
+}
+
+// The socket form of pg_isready can report ready during the init step of
+// the image (bench check X2 K3: 56 of 60 false "healthy" on arm64). Every
+// format uses TCP.
+func TestPostgresHealthUsesTCP(t *testing.T) {
+	for _, user := range []string{"", "app"} {
+		u := user
+		if u == "" {
+			u = "postgres"
+		}
+		want := "pg_isready -U " + u + " -h 127.0.0.1"
+		p, _ := Get("postgres", "17")
+		if got := HealthCmd(p, user); got != want {
+			t.Errorf("HealthCmd: %q", got)
+		}
+		_, d := services(t, "postgres", "17", ServicesOptions{DBUser: user})
+		if !strings.Contains(d.Services["postgres"].Options, `--health-cmd "`+want+`"`) {
+			t.Errorf("services: %s", d.Services["postgres"].Options)
+		}
+		_, c := compose(t, "postgres", FormatOptions{DBUser: user})
+		if c.Services["postgres"].Healthcheck["test"].([]any)[1] != want {
+			t.Errorf("compose: %v", c.Services["postgres"].Healthcheck)
+		}
+		out, _ := FormatWith(p, "docker-args", FormatOptions{Health: true, DBUser: user})
+		if !strings.Contains(out, "--health-cmd '"+want+"'") {
+			t.Errorf("docker-args: %s", out)
+		}
 	}
 }

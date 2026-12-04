@@ -3,7 +3,10 @@
 # starts a container uses it. health holds the Docker health check.
 postgres:
   health:
-    cmd: "pg_isready -U postgres"
+    # TCP, not the Unix socket: the temporary server of the init step
+    # listens on the socket only, so the socket form can report ready
+    # too early (bench check X2 K3).
+    cmd: "pg_isready -U postgres -h 127.0.0.1"
   image: postgres
   args: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "wal_level=minimal", "-c", "max_wal_senders=0", "-c", "max_wal_size=512MB", "-c", "checkpoint_timeout=30min"]
   env:
