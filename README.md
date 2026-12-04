@@ -37,10 +37,14 @@ On macOS, pit makes these changes:
 
 1. No job-wide mode. pit does not set `DYLD_INSERT_LIBRARIES` for the job.
    Only a program that you start with `pit undercut exec` gets the library.
-2. System programs and `arm64e` programs do not get the library. macOS
-   removes the `DYLD_` variables for the programs in `/usr`, `/bin`, `/sbin`
-   and `/System`, and for a script with such an interpreter. The library has
-   no `arm64e` part.
+2. System programs and `arm64e` programs do not get the library. pit starts
+   a program in `/usr`, `/bin`, `/sbin` or `/System`, and a script with such
+   an interpreter, without the library. The reason: on Apple silicon some of
+   these programs stop with exit code 134 when they get the library
+   (`/bin/sync` and `/usr/bin/env`; `/bin/sh` on macOS 15). They are `arm64e`
+   programs, and the library has no `arm64e` part. This is the probable
+   cause, not a proved one. A Mac with System Integrity Protection on is not
+   tested.
 3. The hardened runtime. A program with the hardened runtime gets the library
    only when its entitlements have both
    `com.apple.security.cs.allow-dyld-environment-variables` and
