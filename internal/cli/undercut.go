@@ -55,7 +55,8 @@ pit records each host change in the revert manifest (undercut-revert.json)
 in the results folder. On macOS this includes each RAM disk and each volume
 where pit stopped Spotlight indexing. Run pit undercut --revert to undo the changes. It also clears the npm variables
 that --npm-env quiet set, when they still have the value false and belong to the
-same job (the same GitHub Actions run, attempt and job). It is
+same job (the same GitHub Actions run, attempt and job, and the same token in
+PIT_NPM_ENV_TOKEN). It is
 safe to run it more than once.
 On a persistent runner, the manifest is in the state folder
 ($XDG_STATE_HOME/pitcrew or ~/.local/state/pitcrew), because the runner

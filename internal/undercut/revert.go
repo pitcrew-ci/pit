@@ -49,6 +49,9 @@ type Change struct {
 	Value   string `json:"value,omitempty"`
 	// Job is the job of an env entry (see jobID). It is empty outside GitHub Actions.
 	Job string `json:"job,omitempty"`
+	// Token is the value of NpmTokenVar in the job of an env entry. It is
+	// empty outside GitHub Actions.
+	Token string `json:"token,omitempty"`
 }
 
 type manifest struct {
@@ -486,8 +489,23 @@ func revertEnv(c ci.Context, ch Change, out io.Writer) Result {
 	if !known {
 		return Result{a, "skipped", "entry dropped: " + plainName(name) + " is not a variable that pit sets"}
 	}
+	// A matrix leg has the job id of the other legs of its run, but not
+	// their token. An entry with no token comes from an older pit version.
+	// The step that wrote the token to GITHUB_ENV does not have it in its
+	// environment.
+	other := "entry dropped: " + name + " belongs to another job; pit keeps the value"
 	if ch.Job != jobID(c) {
-		return Result{a, "skipped", "entry dropped: " + name + " belongs to another job; pit keeps the value"}
+		return Result{a, "skipped", other}
+	}
+	if c.InActions {
+		switch token := os.Getenv(NpmTokenVar); {
+		case ch.Token == "":
+			return Result{a, "skipped", "entry dropped: " + name + " has no token (an older pit version wrote it); pit keeps the value"}
+		case token == "":
+			return Result{a, "skipped", "entry dropped: " + name + ": this environment has no " + NpmTokenVar + ", so pit cannot tell that the entry belongs to this job; pit keeps the value"}
+		case token != ch.Token:
+			return Result{a, "skipped", other}
+		}
 	}
 	switch got := os.Getenv(name); {
 	case got == "":

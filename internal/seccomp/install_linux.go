@@ -16,6 +16,11 @@ import (
 // steps 1 to 5). The mode is "no_new_privs" when NO_NEW_PRIVS is set
 // before the install or by step 4, else "root".
 //
+// When the kernel refuses the filter, Install returns ErrRefused and the
+// mode that agrees with the NO_NEW_PRIVS state after the attempt. pit
+// cannot clear NO_NEW_PRIVS, so a refusal after step 4 gives
+// "no_new_privs".
+//
 // Install locks the calling goroutine to its thread and does not unlock
 // it. The caller must call execve next on the same goroutine.
 func Install() (mode string, err error) {
@@ -31,26 +36,50 @@ func Install() (mode string, err error) {
 	}
 	prog := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
 
+	mode, err = install(&sys{
+		getNNP: func() bool {
+			v, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0)
+			return err == nil && v == 1
+		},
+		setNNP:    func() error { return unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) },
+		setFilter: func() error { return setFilter(&prog) },
+		probe: func() bool {
+			_, _, e := unix.Syscall(unix.SYS_FSYNC, ^uintptr(0), 0, 0)
+			return e == 0
+		},
+	})
+	runtime.KeepAlive(filter)
+	return mode, err
+}
+
+// sys holds the system calls of the install steps 3 to 5.
+type sys struct {
+	getNNP    func() bool  // reports whether NO_NEW_PRIVS is set
+	setNNP    func() error // sets NO_NEW_PRIVS
+	setFilter func() error // installs the filter
+	probe     func() bool  // reports whether fsync(-1) returns 0
+}
+
+// install does the steps 3 to 5 of Install with the calls in s.
+func install(s *sys) (mode string, err error) {
 	// A parent can set NO_NEW_PRIVS before pit starts. Then set-user-ID
 	// programs fail also without step 4, and the mode is no_new_privs.
 	mode = "root"
-	if v, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0); err == nil && v == 1 {
+	if s.getNNP() {
 		mode = "no_new_privs"
 	}
-	err = setFilter(&prog)
+	err = s.setFilter()
 	if err == unix.EACCES {
-		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
-			return "", refused(err)
+		if err := s.setNNP(); err != nil {
+			return mode, refused(err)
 		}
 		mode = "no_new_privs"
-		err = setFilter(&prog)
+		err = s.setFilter()
 	}
-	runtime.KeepAlive(filter)
 	if err != nil {
-		return "", refused(err)
+		return mode, refused(err)
 	}
-
-	if _, _, e := unix.Syscall(unix.SYS_FSYNC, ^uintptr(0), 0, 0); e != 0 {
+	if !s.probe() {
 		return "", ErrProbe
 	}
 	return mode, nil

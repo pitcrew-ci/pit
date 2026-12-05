@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `pit undercut exec --seccomp`: when the kernel refuses the filter after pit
+  set `NO_NEW_PRIVS`, the flag stays set. The `skipped` result now says
+  `NO_NEW_PRIVS is set: set-user-ID programs fail`. Before, the result did
+  not tell the state of the flag.
+- `pit undercut --revert`: matrix legs of one run have the same job id. On a
+  persistent runner, a later leg could clear an npm variable that it set
+  itself, with the manifest entry of an earlier leg. Now
+  `pit undercut --npm-env quiet` also writes a random token to
+  `PIT_NPM_ENV_TOKEN` in `GITHUB_ENV`, and each manifest entry holds it.
+  Revert acts only on an entry with the token of its own job. pit drops an
+  entry of an older pit version, which has no token.
+
 ## 0.4.2
 
 ### Features

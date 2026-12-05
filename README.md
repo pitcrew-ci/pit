@@ -343,6 +343,8 @@ or `aarch64`. The last word is the mode.
   parent set `NO_NEW_PRIVS` before, the mode is `no_new_privs` also for root.
 - When the kernel refuses the filter, pit starts the command without it.
   Then pit prints `skipped: seccomp: the kernel refused the filter: ERROR`.
+  pit cannot clear `NO_NEW_PRIVS`. When the flag is set after the refusal,
+  pit adds `; NO_NEW_PRIVS is set: set-user-ID programs fail` to the line.
   When the filter is installed but `fsync(-1)` does not return 0, pit does not
   start the command. It exits with 126.
 - The library of `PIT_NOSYNC_LIB` and the filter work together.
@@ -441,7 +443,7 @@ Run `pit undercut --revert` at the end of the job, or by hand, to unmount the tm
 - A directory must hold a tmpfs with the source name `pit-undercut` (pit checks `/proc/self/mountinfo`).
 - pit refuses a manifest that has another owner, that group or others can write, or that has no `"version": 1`.
 - A directory to remove must be a folder of the calling user that pit recorded as made by pit. It must have no mount and no file. The sudo probe `sudo -n true` must work, so a sudoers rule for `mount` only is not enough.
-- An npm variable must be a name of `--npm-env quiet`, it must still have the value `false` that pit set, and in GitHub Actions the entry must belong to the same job (run id, run attempt and job name). pit drops the entry of another job, because `GITHUB_ENV` does not live after the job. Outside GitHub Actions there is no job, so pit cannot tell a value of the user from the value of pit. In GitHub Actions, revert writes an empty value to `GITHUB_ENV`, because a step cannot remove a variable there, and npm ignores an empty value. Outside GitHub Actions, revert prints `unset` lines: use `eval "$(pit undercut --revert)"`.
+- An npm variable must be a name of `--npm-env quiet`, it must still have the value `false` that pit set, and in GitHub Actions the entry must belong to the same job (run id, run attempt and job name). Matrix legs of one run have the same job name. Thus the apply also writes a random token to `PIT_NPM_ENV_TOKEN` in `GITHUB_ENV`, and each entry holds this token. Each leg has its own `GITHUB_ENV`, so a leg sees only its own token. pit drops the entry of another job or another leg, because `GITHUB_ENV` does not live after the job. A revert in the same step as the apply does not have the token yet, so it also drops the entries. Outside GitHub Actions there is no job, so pit cannot tell a value of the user from the value of pit. In GitHub Actions, revert writes an empty value to `GITHUB_ENV`, because a step cannot remove a variable there, and npm ignores an empty value. Outside GitHub Actions, revert prints `unset` lines: use `eval "$(pit undercut --revert)"`.
 - pit drops an entry that fails these checks. A failed command stays in the manifest for the next run.
 
 pit makes each missing `--tmpfs` directory as the calling user. When the user has no write access to a parent folder, pit makes the directory with `sudo -n mkdir -p`. Revert never removes such a directory. It mounts the tmpfs with the calling user as owner and mode 1777 (as before), so a service that runs as another user can still write. Revert removes each directory that the user made through pit, the deepest first, and only when it is empty. It never removes a directory that existed before. On a runner that ends with the job (for example an ARC pod), use `--ephemeral` or `PIT_RUNNER_EPHEMERAL=1` in place of `--allow-persistent`.
