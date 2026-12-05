@@ -5,7 +5,8 @@
 
 # pit
 
-pit makes CI jobs faster and records what it did. It is one static binary.
+pit makes CI jobs faster and records what it did. It is one static binary. It works in any CI system or shell. See
+[Other CI systems](https://pitcrew-ci.dev/start/other-ci/).
 It writes all results as OpenTelemetry (OTLP) data.
 
 pit is part of PitCrew. Docs: <https://pitcrew-ci.dev>.
@@ -759,7 +760,7 @@ The export uses these variables:
 - `OTEL_EXPORTER_OTLP_ENDPOINT`
 - `OTEL_EXPORTER_OTLP_HEADERS`
 - `OTEL_EXPORTER_OTLP_PROTOCOL`: `http/protobuf` (default) or `http/json`.
-  gRPC is not in v0.1.
+  pit does not support gRPC.
 
 The attributes that pit defines are in [docs/attributes.md](docs/attributes.md).
 
