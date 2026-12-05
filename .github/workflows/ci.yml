@@ -31,6 +31,21 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          # On Linux the steps below keep the Go cache. The cache of setup-go
+          # has one key for each go.sum, so it keeps the test results of an
+          # old commit only.
+          cache: ${{ runner.os != 'Linux' }}
+      - name: Restore the Go cache
+        # The newest cache of main. go test uses the results of the packages
+        # that did not change (A/B: go test -67 % on x64, -43 % on arm64).
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
       - name: Test
         run: go test ./...
       - name: Vet
@@ -51,6 +66,15 @@ jobs:
         run: |
           bash scripts/gen-sums.sh
           git diff --exit-code -- internal/fetch/sums.go
+      - name: Save the Go cache
+        # Only a push to main saves. A pull request reads the cache of main.
+        if: runner.os == 'Linux' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
 
   pg:
     # The integration test of pit garage pg-template, on a real PostgreSQL 18.
