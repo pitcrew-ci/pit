@@ -1,9 +1,14 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/brand/banner-dark.svg">
+  <img src=".github/brand/banner.svg" alt="PitCrew pit" width="100%">
+</picture>
+
 # pit
 
 pit makes CI jobs faster and records what it did. It is one static binary.
 It writes all results as OpenTelemetry (OTLP) data.
 
-pit v0.1 is part of PitCrew. Docs: <https://pitcrew-ci.dev>.
+pit is part of PitCrew. Docs: <https://pitcrew-ci.dev>.
 
 ## Install
 
