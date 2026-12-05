@@ -22,6 +22,9 @@ on:
       what:
         description: "Jobs to run: all, test or pg"
         default: all
+      arms:
+        description: Arms of the job test, comma-separated
+        default: today,keep,stable,seccomp
 
 permissions:
   contents: read
@@ -41,6 +44,7 @@ jobs:
       - id: p
         env:
           ROUNDS: ${{ inputs.rounds }}
+          ARMS: ${{ inputs.arms }}
         run: |
           set -euo pipefail
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
@@ -48,7 +52,7 @@ jobs:
           n = int(os.environ["ROUNDS"])
           test, pg = [], []
           for r in range(1, n + 1):
-              arms = ["today", "keep", "stable", "seccomp"]
+              arms = os.environ["ARMS"].split(",")
               if r % 2 == 0:
                   arms.reverse()
               for os_ in ["ubuntu-24.04", "ubuntu-24.04-arm"]:
