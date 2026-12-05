@@ -47,6 +47,36 @@ dockers_v2:
       - linux/amd64
       - linux/arm64
 
+homebrew_casks:
+  # The cask goes to the tap repository pitcrew-ci/homebrew-tap.
+  # HOMEBREW_TAP_KEY is the private part of a deploy key with write access
+  # to that repository only.
+  - name: pit
+    ids: [pit]
+    directory: Casks
+    homepage: https://pitcrew-ci.dev
+    description: "Speed up and measure CI jobs"
+    license: Apache-2.0
+    commit_author:
+      name: pitcrew-release
+      email: noreply@pitcrew-ci.dev
+    commit_msg_template: "pit {{ .Version }}"
+    repository:
+      owner: pitcrew-ci
+      name: homebrew-tap
+      branch: main
+      git:
+        url: git@github.com:pitcrew-ci/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_KEY }}"
+    hooks:
+      post:
+        # The binary is not notarized. Remove the quarantine attribute so
+        # that macOS starts it.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/pit"]
+          end
+
 release:
   github:
     owner: pitcrew-ci
