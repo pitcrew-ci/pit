@@ -184,6 +184,9 @@ print no audit summary, no funding line and no progress bar.
   the printed lines are POSIX shell lines, as for the other variables.
 - `pit undercut --revert` clears each variable that pit set, but only when it
   still has the value `false`. See "Persistent runners".
+- Warning: do not set `PIT_NPM_ENV_TOKEN` in your workflow, for example in
+  `env:`. pit uses a token that is already set, so all matrix legs then share
+  one token. Let pit write the token to `GITHUB_ENV`.
 
 #### Seccomp no-sync filter
 
