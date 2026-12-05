@@ -25,6 +25,7 @@ func npmSetup(t *testing.T) (results, envf string) {
 		t.Setenv(n, "")
 		t.Setenv(strings.ToLower(n), "")
 	}
+	t.Setenv(NpmTokenVar, "")
 	return results, filepath.Join(t.TempDir(), "github_env")
 }
 
@@ -106,11 +107,28 @@ func TestNpmEnvInActions(t *testing.T) {
 	if len(m.Changes) != 4 {
 		t.Fatalf("manifest: %+v", m)
 	}
+	token := envToken(t, envf)
+	if len(token) != 32 {
+		t.Fatalf("token = %q", token)
+	}
 	for i, ch := range m.Changes {
-		if ch != (Change{Kind: "env", Target: npmNames[i], Value: "false", Job: jobID(c)}) {
+		if ch != (Change{Kind: "env", Target: npmNames[i], Value: "false", Job: jobID(c), Token: token}) {
 			t.Errorf("change %d: %+v", i, ch)
 		}
 	}
+}
+
+// envToken returns the value of the last NpmTokenVar line in the env file.
+func envToken(t *testing.T, envf string) string {
+	t.Helper()
+	b, _ := os.ReadFile(envf)
+	token := ""
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, NpmTokenVar+"="); ok {
+			token = v
+		}
+	}
+	return token
 }
 
 func TestNpmEnvOutsideActions(t *testing.T) {
@@ -306,6 +324,7 @@ func applyQuiet(t *testing.T, c ci.Context) {
 	for _, n := range npmNames {
 		t.Setenv(n, "false")
 	}
+	t.Setenv(NpmTokenVar, envToken(t, c.EnvFile))
 }
 
 func revertEnvResults(res []Result) (out []Result) {
@@ -383,9 +402,10 @@ func TestRevertEnvOutsideActions(t *testing.T) {
 func TestRevertEnvKeepsChangedValue(t *testing.T) {
 	_, envf := npmSetup(t)
 	c := actionsCtx(envf)
-	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false", Job: jobID(c)}); err != nil {
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false", Job: jobID(c), Token: "t1"}); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(NpmTokenVar, "t1")
 	t.Setenv("NPM_CONFIG_FUND", "true")
 	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
 	if err != nil {
@@ -497,6 +517,59 @@ func TestRevertEnvOtherJobKeepsUserValue(t *testing.T) {
 	}
 }
 
+// Matrix legs of one run have the same job id. On a persistent runner, a
+// later leg must not clear a value that it set itself.
+func TestRevertEnvOtherMatrixLegKeepsUserValue(t *testing.T) {
+	_, envf := npmSetup(t)
+	// Leg 1 applies and ends with no revert. The manifest outlives the leg.
+	c := jobCtx(envf, "1", "test")
+	if _, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet"}, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Leg 2 has the same job id, sets the value itself and reverts.
+	t.Setenv("NPM_CONFIG_AUDIT", "false")
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(envf); len(b) != 0 {
+		t.Fatalf("env file: %q", b)
+	}
+	for _, r := range revertEnvResults(res) {
+		if r.Result != "skipped" || !strings.Contains(r.Reason, "belongs to another job") {
+			t.Errorf("result: %+v", r)
+		}
+	}
+	if len(revertEnvResults(res)) != 4 || envChanges(t, c) != 0 {
+		t.Fatalf("results: %+v, entries %d", res, envChanges(t, c))
+	}
+}
+
+// A second apply in the same job keeps the token of the first apply.
+func TestNpmEnvKeepsToken(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := actionsCtx(envf)
+	t.Setenv(NpmTokenVar, "t1")
+	if _, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet"}, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := envToken(t, envf); got != "" {
+		t.Fatalf("token written again: %q", got)
+	}
+	m, err := readManifest(ManifestPath(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range m.Changes {
+		if ch.Token != "t1" {
+			t.Errorf("change: %+v", ch)
+		}
+	}
+}
+
 func TestRevertEnvSameJob(t *testing.T) {
 	_, envf := npmSetup(t)
 	c := jobCtx(envf, "7", "build")
@@ -515,9 +588,10 @@ func TestRevertEnvSameJob(t *testing.T) {
 func TestRevertEnvNotSet(t *testing.T) {
 	_, envf := npmSetup(t)
 	c := actionsCtx(envf)
-	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false", Job: jobID(c)}); err != nil {
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_FUND", Value: "false", Job: jobID(c), Token: "t1"}); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(NpmTokenVar, "t1")
 	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)

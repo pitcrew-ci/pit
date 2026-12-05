@@ -3,6 +3,8 @@
 package undercut
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"io"
 	"strings"
 
@@ -17,6 +19,11 @@ var NpmQuietVars = [][2]string{
 	{"NPM_CONFIG_UPDATE_NOTIFIER", "false"},
 	{"NPM_CONFIG_PROGRESS", "false"},
 }
+
+// NpmTokenVar holds a random token for each job where --npm-env quiet set
+// a variable. Matrix legs of one run have the same job id (see jobID), but
+// each leg has its own GITHUB_ENV. Thus a leg sees only its own token.
+const NpmTokenVar = "PIT_NPM_ENV_TOKEN"
 
 // userSet reports whether environ (a list of NAME=VALUE entries) holds the
 // variable name with a value that is not empty. It ignores the letter case
@@ -71,8 +78,25 @@ func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer)
 		}
 		return ordered()
 	}
+	if len(vars) == 0 {
+		return ordered()
+	}
+	// In GitHub Actions, each entry holds the token of this job. A new
+	// token goes to GITHUB_ENV in the same write as the variables.
+	token, export := "", vars
+	if c.InActions {
+		token = envValue(environ, NpmTokenVar)
+		if token == "" {
+			t, err := newToken()
+			if err != nil {
+				return fail(err)
+			}
+			token = t
+			export = append(append([][2]string{}, vars...), [2]string{NpmTokenVar, token})
+		}
+	}
 	for _, v := range vars {
-		ch := Change{Kind: changeEnv, Target: v[0], Value: v[1], Job: jobID(c)}
+		ch := Change{Kind: changeEnv, Target: v[0], Value: v[1], Job: jobID(c), Token: token}
 		had := hasChange(manifest, ch)
 		if err := addChange(manifest, ch); err != nil {
 			return fail(err)
@@ -81,10 +105,7 @@ func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer)
 			added = append(added, ch)
 		}
 	}
-	if len(vars) == 0 {
-		return ordered()
-	}
-	printed, err := exportVars(c, out, vars)
+	printed, err := exportVars(c, out, export)
 	if err != nil {
 		return fail(err)
 	}
@@ -96,6 +117,15 @@ func applyNpmEnv(c ci.Context, environ []string, manifest string, out io.Writer)
 		byName[v[0]] = Result{a, "applied", reason}
 	}
 	return ordered()
+}
+
+// newToken returns 16 random bytes as hexadecimal text.
+func newToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // hasChange reports whether the manifest holds the change already.
