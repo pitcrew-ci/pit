@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `pit undercut exec --seccomp`: when the kernel refuses the filter after pit
+  set `NO_NEW_PRIVS`, the flag stays set. The `skipped` result now says
+  `NO_NEW_PRIVS is set: set-user-ID programs fail`. Before, the result did
+  not tell the state of the flag.
+
 ## 0.4.2
 
 ### Features

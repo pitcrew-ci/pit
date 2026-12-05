@@ -53,8 +53,13 @@ func ExecSeccomp(osName, goarch string, env []string, install func() (string, er
 		return Result{"exec", "failed", "seccomp: " + err.Error()}, true
 	}
 	// ErrUnsupported, ErrRefused or another error before the install: the
-	// command starts without the filter.
-	return Result{"exec", "skipped", "seccomp: " + err.Error()}, false
+	// command starts without the filter. After a refusal, mode tells the
+	// NO_NEW_PRIVS state, which stays for the command.
+	reason := "seccomp: " + err.Error()
+	if errors.Is(err, seccomp.ErrRefused) && mode == "no_new_privs" {
+		reason += "; NO_NEW_PRIVS is set: set-user-ID programs fail"
+	}
+	return Result{"exec", "skipped", reason}, false
 }
 
 var dockerLine = regexp.MustCompile(`^[0-9]+\.[0-9]+`)

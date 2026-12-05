@@ -343,6 +343,8 @@ or `aarch64`. The last word is the mode.
   parent set `NO_NEW_PRIVS` before, the mode is `no_new_privs` also for root.
 - When the kernel refuses the filter, pit starts the command without it.
   Then pit prints `skipped: seccomp: the kernel refused the filter: ERROR`.
+  pit cannot clear `NO_NEW_PRIVS`. When the flag is set after the refusal,
+  pit adds `; NO_NEW_PRIVS is set: set-user-ID programs fail` to the line.
   When the filter is installed but `fsync(-1)` does not return 0, pit does not
   start the command. It exits with 126.
 - The library of `PIT_NOSYNC_LIB` and the filter work together.

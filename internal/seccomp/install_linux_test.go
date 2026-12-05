@@ -162,3 +162,61 @@ func TestSeccompResult(t *testing.T) {
 		t.Errorf("thread result: got %q, want %q", err, want)
 	}
 }
+
+// fakeSys gives a sys whose NO_NEW_PRIVS state starts at nnp. setFilter
+// returns the next error of filterErrs on each call.
+func fakeSys(nnp bool, setNNPErr error, filterErrs ...error) *sys {
+	s := &sys{}
+	s.getNNP = func() bool { return nnp }
+	s.setNNP = func() error {
+		if setNNPErr == nil {
+			nnp = true
+		}
+		return setNNPErr
+	}
+	s.setFilter = func() error {
+		err := filterErrs[0]
+		filterErrs = filterErrs[1:]
+		return err
+	}
+	s.probe = func() bool { return true }
+	return s
+}
+
+func TestInstallRefusedModeIsRealState(t *testing.T) {
+	tests := []struct {
+		name string
+		s    *sys
+		want string
+	}{
+		// pit set NO_NEW_PRIVS, then the kernel refused the filter: the
+		// flag stays set.
+		{"refused after set", fakeSys(false, nil, unix.EACCES, unix.EPERM), "no_new_privs"},
+		// The kernel refused NO_NEW_PRIVS: the flag is not set.
+		{"set refused", fakeSys(false, unix.EPERM, unix.EACCES), "root"},
+		// The first refusal is not EACCES: pit does not set the flag.
+		{"refused as root", fakeSys(false, nil, unix.EPERM), "root"},
+		// A parent set the flag.
+		{"parent set", fakeSys(true, nil, unix.EPERM), "no_new_privs"},
+	}
+	for _, tt := range tests {
+		mode, err := install(tt.s)
+		if !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: err = %v, want ErrRefused", tt.name, err)
+		}
+		if mode != tt.want {
+			t.Errorf("%s: mode = %q, want %q", tt.name, mode, tt.want)
+		}
+	}
+}
+
+func TestInstallFakeApplied(t *testing.T) {
+	mode, err := install(fakeSys(false, nil, unix.EACCES, nil))
+	if err != nil || mode != "no_new_privs" {
+		t.Fatalf("mode = %q, err = %v", mode, err)
+	}
+	mode, err = install(fakeSys(false, nil, nil))
+	if err != nil || mode != "root" {
+		t.Fatalf("mode = %q, err = %v", mode, err)
+	}
+}

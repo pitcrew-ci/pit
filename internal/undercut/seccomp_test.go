@@ -385,6 +385,16 @@ func TestExecSeccompRefused(t *testing.T) {
 	}
 }
 
+func TestExecSeccompRefusedNamesNNP(t *testing.T) {
+	refused := fmt.Errorf("%w: %v", seccomp.ErrRefused, syscall.EPERM)
+	install, _ := fakeInstall("no_new_privs", refused)
+	r, _ := ExecSeccomp("linux", "amd64", permit, install)
+	wantExec(t, r, "skipped", "seccomp: the kernel refused the filter: operation not permitted; NO_NEW_PRIVS is set: set-user-ID programs fail")
+	install, _ = fakeInstall("root", refused)
+	r, _ = ExecSeccomp("linux", "amd64", permit, install)
+	wantExec(t, r, "skipped", "seccomp: the kernel refused the filter: operation not permitted")
+}
+
 func TestExecSeccompProbe(t *testing.T) {
 	install, _ := fakeInstall("", seccomp.ErrProbe)
 	r, stop := ExecSeccomp("linux", "amd64", permit, install)

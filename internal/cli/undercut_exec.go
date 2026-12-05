@@ -50,8 +50,9 @@ tree. Else pit sets NO_NEW_PRIVS, and the mode is no_new_privs. When a parent
 set NO_NEW_PRIVS before, the mode is no_new_privs also for root. In the mode
 no_new_privs, sudo, su and other set-user-ID programs in the tree fail.
 To get the mode root, use sudo -E pit undercut exec --seccomp -- COMMAND.
-When the kernel refuses the filter, pit starts the program without it. When
-the filter is installed but fsync(-1) does not return 0, pit does not start
+When the kernel refuses the filter, pit starts the program without it. pit
+cannot clear NO_NEW_PRIVS. When the flag is set after the refusal, pit says
+so in the result. When the filter is installed but fsync(-1) does not return 0, pit does not start
 the program.
 
 Exit codes: the exit code of the program; 127 when the program is not found;
