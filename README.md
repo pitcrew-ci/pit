@@ -13,6 +13,7 @@ Use one of these ways.
   <https://github.com/pitcrew-ci/pit/releases>. The names are
   `pit_<version>_<linux|darwin|windows>_<amd64|arm64>.tar.gz` (`.zip` for
   Windows). The file `checksums.txt` has the SHA-256 sums.
+- Run `brew install --cask pitcrew-ci/tap/pit` (macOS and Linux).
 - Run `go install github.com/pitcrew-ci/pit/cmd/pit@latest`.
 - Use the image `ghcr.io/pitcrew-ci/pit:<version>` (or `:latest`). It
   supports `linux/amd64` and `linux/arm64`.

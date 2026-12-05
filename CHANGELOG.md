@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Homebrew: each release writes the cask `pit` to the tap
+  `pitcrew-ci/homebrew-tap`. Install it with
+  `brew install --cask pitcrew-ci/tap/pit` on macOS and Linux. The cask
+  removes the macOS quarantine attribute from the binary. The release check
+  installs the cask on `macos-15` and `ubuntu-24.04`.
+
 ## 0.4.3
 
 ### Fixes
