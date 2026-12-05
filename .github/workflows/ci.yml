@@ -164,6 +164,73 @@ jobs:
           "$pit" undercut --revert
           echo "second revert ok"
 
+  npm-token:
+    # A real-runner check of the npm token. Step 1 writes PIT_NPM_ENV_TOKEN to
+    # GITHUB_ENV. Step 2 and step 3 are later steps that must get it. Each leg
+    # has its own token. The job compare-tokens checks that.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [a, b]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o "$RUNNER_TEMP/pit" ./cmd/pit
+      - name: Step 1, apply the npm variables
+        run: '"$RUNNER_TEMP/pit" undercut --nosync off --npm-env quiet'
+      - name: Step 2, check the token and the variables
+        run: |
+          set -euo pipefail
+          test -n "${PIT_NPM_ENV_TOKEN:-}" || { echo "PIT_NPM_ENV_TOKEN is empty in a later step"; exit 1; }
+          echo "token length: ${#PIT_NPM_ENV_TOKEN}"
+          for v in NPM_CONFIG_AUDIT NPM_CONFIG_FUND NPM_CONFIG_UPDATE_NOTIFIER NPM_CONFIG_PROGRESS; do
+            test "${!v:-}" = false || { echo "$v is not false in a later step"; exit 1; }
+          done
+          echo "the four npm variables are false"
+          # The first 12 characters of the SHA-256 of the token, to compare the legs.
+          printf '%s' "$PIT_NPM_ENV_TOKEN" | sha256sum | cut -c1-12 > "$RUNNER_TEMP/token-id-${{ matrix.leg }}"
+          echo "token id: $(cat "$RUNNER_TEMP/token-id-${{ matrix.leg }}")"
+      - name: Step 3, revert and check the result
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pit" undercut --revert 2>&1 | tee "$RUNNER_TEMP/revert.log"
+          test "$(grep -c 'revert_env applied: cleared NPM_CONFIG_' "$RUNNER_TEMP/revert.log")" = 4
+          if grep -q 'belongs to another job\|skipped\|failed' "$RUNNER_TEMP/revert.log"; then
+            echo "the revert dropped or failed an entry"
+            exit 1
+          fi
+          echo "revert cleared four entries"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-token-id-${{ matrix.leg }}
+          path: ${{ runner.temp }}/token-id-${{ matrix.leg }}
+
+  compare-tokens:
+    # The two legs of npm-token must have different tokens.
+    needs: npm-token
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: npm-token-id-*
+          path: ids
+          merge-multiple: true
+      - name: The legs have different tokens
+        run: |
+          set -euo pipefail
+          a=$(cat ids/token-id-a)
+          b=$(cat ids/token-id-b)
+          echo "leg a: $a, leg b: $b"
+          test -n "$a" && test "$a" != "$b"
+
   build-linux:
     # Static pit binaries for the Alpine job.
     strategy:
