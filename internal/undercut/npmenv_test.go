@@ -548,6 +548,36 @@ func TestRevertEnvOtherMatrixLegKeepsUserValue(t *testing.T) {
 	}
 }
 
+// An entry of pit 0.4.2 has no token. When the process has no token
+// either, revert must keep the value of the user.
+func TestRevertEnvOldEntryKeepsUserValue(t *testing.T) {
+	for _, unset := range []bool{false, true} {
+		_, envf := npmSetup(t)
+		c := jobCtx(envf, "1", "test")
+		if unset {
+			os.Unsetenv(NpmTokenVar)
+		}
+		if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_AUDIT", Value: "false", Job: jobID(c)}); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("NPM_CONFIG_AUDIT", "false")
+		res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(envf); len(b) != 0 {
+			t.Fatalf("unset %v: env file: %q", unset, b)
+		}
+		r := revertEnvResults(res)
+		if len(r) != 1 || r[0].Result != "skipped" || !strings.HasPrefix(r[0].Reason, "entry dropped: ") {
+			t.Fatalf("unset %v: results: %+v", unset, res)
+		}
+		if envChanges(t, c) != 0 {
+			t.Fatalf("unset %v: entry stays", unset)
+		}
+	}
+}
+
 // A second apply in the same job keeps the token of the first apply.
 func TestNpmEnvKeepsToken(t *testing.T) {
 	_, envf := npmSetup(t)
