@@ -491,8 +491,21 @@ func revertEnv(c ci.Context, ch Change, out io.Writer) Result {
 	}
 	// A matrix leg has the job id of the other legs of its run, but not
 	// their token. An entry with no token comes from an older pit version.
-	if ch.Job != jobID(c) || (c.InActions && (ch.Token == "" || ch.Token != os.Getenv(NpmTokenVar))) {
-		return Result{a, "skipped", "entry dropped: " + name + " belongs to another job; pit keeps the value"}
+	// The step that wrote the token to GITHUB_ENV does not have it in its
+	// environment.
+	other := "entry dropped: " + name + " belongs to another job; pit keeps the value"
+	if ch.Job != jobID(c) {
+		return Result{a, "skipped", other}
+	}
+	if c.InActions {
+		switch token := os.Getenv(NpmTokenVar); {
+		case ch.Token == "":
+			return Result{a, "skipped", "entry dropped: " + name + " has no token (an older pit version wrote it); pit keeps the value"}
+		case token == "":
+			return Result{a, "skipped", "entry dropped: " + name + ": this environment has no " + NpmTokenVar + ", so pit cannot tell that the entry belongs to this job; pit keeps the value"}
+		case token != ch.Token:
+			return Result{a, "skipped", other}
+		}
 	}
 	switch got := os.Getenv(name); {
 	case got == "":

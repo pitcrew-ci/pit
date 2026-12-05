@@ -529,7 +529,8 @@ func TestRevertEnvOtherMatrixLegKeepsUserValue(t *testing.T) {
 	if err := os.WriteFile(envf, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Leg 2 has the same job id, sets the value itself and reverts.
+	// Leg 2 has the same job id and no token. It sets the value itself and
+	// reverts.
 	t.Setenv("NPM_CONFIG_AUDIT", "false")
 	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
 	if err != nil {
@@ -539,7 +540,7 @@ func TestRevertEnvOtherMatrixLegKeepsUserValue(t *testing.T) {
 		t.Fatalf("env file: %q", b)
 	}
 	for _, r := range revertEnvResults(res) {
-		if r.Result != "skipped" || !strings.Contains(r.Reason, "belongs to another job") {
+		if r.Result != "skipped" || !strings.Contains(r.Reason, noTokenReason) {
 			t.Errorf("result: %+v", r)
 		}
 	}
@@ -575,6 +576,72 @@ func TestRevertEnvOldEntryKeepsUserValue(t *testing.T) {
 		if envChanges(t, c) != 0 {
 			t.Fatalf("unset %v: entry stays", unset)
 		}
+	}
+}
+
+const noTokenReason = "this environment has no " + NpmTokenVar + ", so pit cannot tell that the entry belongs to this job; pit keeps the value"
+
+// A leg with its own token drops the entry of another leg as an entry of
+// another job.
+func TestRevertEnvOtherLegToken(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := jobCtx(envf, "1", "test")
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_AUDIT", Value: "false", Job: jobID(c), Token: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(NpmTokenVar, "t2")
+	t.Setenv("NPM_CONFIG_AUDIT", "false")
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := revertEnvResults(res)
+	if len(r) != 1 || r[0].Reason != "entry dropped: NPM_CONFIG_AUDIT belongs to another job; pit keeps the value" {
+		t.Fatalf("results: %+v", res)
+	}
+}
+
+// A revert in the step that ran the apply has no token in its process
+// environment. The reason must not name another job.
+func TestRevertEnvSameStepReason(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := jobCtx(envf, "1", "test")
+	if _, err := Run(context.Background(), c, Options{Profile: "fast", Nosync: "off", NpmEnv: "quiet"}, &fakeExec{}, t.TempDir(), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := revertEnvResults(res)
+	if len(r) != 4 {
+		t.Fatalf("results: %+v", res)
+	}
+	// Revert runs the newest entry first.
+	for i, x := range r {
+		want := "entry dropped: " + npmNames[len(npmNames)-1-i] + ": " + noTokenReason
+		if x.Result != "skipped" || x.Reason != want {
+			t.Errorf("result %d: %+v, want %q", i, x, want)
+		}
+	}
+}
+
+// An entry with no token comes from an older pit version.
+func TestRevertEnvOldEntryReason(t *testing.T) {
+	_, envf := npmSetup(t)
+	c := jobCtx(envf, "1", "test")
+	if err := addChange(ManifestPath(c), Change{Kind: changeEnv, Target: "NPM_CONFIG_AUDIT", Value: "false", Job: jobID(c)}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(NpmTokenVar, "t2")
+	t.Setenv("NPM_CONFIG_AUDIT", "false")
+	res, err := Revert(context.Background(), c, "", &fakeExec{}, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := revertEnvResults(res)
+	if len(r) != 1 || r[0].Reason != "entry dropped: NPM_CONFIG_AUDIT has no token (an older pit version wrote it); pit keeps the value" {
+		t.Fatalf("results: %+v", res)
 	}
 }
 
