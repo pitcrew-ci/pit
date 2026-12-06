@@ -49,7 +49,9 @@ The filter has two modes. As root, the mode is root, and sudo works in the
 tree. Else pit sets NO_NEW_PRIVS, and the mode is no_new_privs. When a parent
 set NO_NEW_PRIVS before, the mode is no_new_privs also for root. In the mode
 no_new_privs, sudo, su and other set-user-ID programs in the tree fail.
-To get the mode root, use sudo -E pit undercut exec --seccomp -- COMMAND.
+To get the mode root, use
+sudo --preserve-env=PIT_DIR,PIT_NOSYNC_LIB,PIT_SECCOMP,PIT_SECCOMP_PROFILE,NOSYNC_MODE,NOSYNC_DIR,NOSYNC_INHERIT,LD_PRELOAD pit undercut exec --seccomp -- COMMAND.
+sudo-rs (ubuntu-26.04) ignores sudo -E.
 When the kernel refuses the filter, pit starts the program without it. pit
 cannot clear NO_NEW_PRIVS. When the flag is set after the refusal, pit says
 so in the result. When the filter is installed but fsync(-1) does not return 0, pit does not start
