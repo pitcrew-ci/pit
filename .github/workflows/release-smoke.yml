@@ -29,7 +29,7 @@ permissions:
 jobs:
   fetch:
     # Download the archives, check them, and plan the services matrix.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -99,6 +99,10 @@ jobs:
             arch: amd64
           - os: ubuntu-24.04-arm
             arch: arm64
+          - os: ubuntu-26.04
+            arch: amd64
+          - os: ubuntu-26.04-arm
+            arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -133,7 +137,7 @@ jobs:
         run: bin/pit undercut --revert
       - name: Telemetry
         run: bin/pit telemetry --strict
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: src
@@ -151,8 +155,8 @@ jobs:
     # A container job on Alpine (musl). The runner runs JavaScript actions in
     # an Alpine container on x64 only, so there is no arm64 job.
     needs: fetch
-    runs-on: ubuntu-24.04
-    container: alpine:3.22
+    runs-on: ubuntu-26.04
+    container: alpine:3.25
     timeout-minutes: 15
     env:
       VERSION: ${{ needs.fetch.outputs.version }}
@@ -193,7 +197,7 @@ jobs:
   macos:
     # A build check only: the released binary starts and reports its version.
     needs: fetch
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 10
     env:
       VERSION: ${{ needs.fetch.outputs.version }}
@@ -218,7 +222,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [macos-26, ubuntu-24.04, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -244,7 +248,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
         entry: ${{ fromJSON(needs.fetch.outputs.entries) }}
     name: services ${{ matrix.entry.name }} ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -310,7 +314,7 @@ jobs:
           print(subprocess.run(["docker", "logs", "--tail", "100", name], capture_output=True, text=True, check=False).stdout)
           sys.exit(1)
           '
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: src
