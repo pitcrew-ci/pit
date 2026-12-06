@@ -12,7 +12,7 @@
 #   exec   pit undercut exec --seccomp in the mode no_new_privs: the probe,
 #          a child of the probe after execve, a filter inside a filter, and
 #          go test -exec.
-#   root   sudo -E pit undercut exec --seccomp in the mode root: sudo works
+#   root   sudo pit undercut exec --seccomp in the mode root: sudo works
 #          in the tree, and the probe gets 0.
 #   summary  pit summary shows the rows seccomp and seccomp_profile.
 #
@@ -125,13 +125,14 @@ fi
 echo "go test without the filter fails, as expected"
 
 echo "== root: mode root"
-# sudo -E keeps PIT_DIR and the permit. As root, sudo also works under
+# --preserve-env with a list keeps PIT_DIR and the permit. sudo-rs
+# (ubuntu-26.04) ignores sudo -E; both sudo and sudo-rs accept the list. As root, sudo also works under
 # NO_NEW_PRIVS. The word "root" in the applied line shows the mode root.
 # shellcheck disable=SC2016,SC2024 # $1 expands in the inner shell; this user writes the output file.
-sudo -E "$pit" undercut exec --seccomp -- sh -c 'sudo true && "$1"' sh "$probe" >"$work/root.out" 2>&1 ||
+sudo --preserve-env=PIT_DIR,PIT_NOSYNC_LIB,PIT_SECCOMP,PIT_SECCOMP_PROFILE,NOSYNC_MODE,NOSYNC_DIR,NOSYNC_INHERIT,LD_PRELOAD "$pit" undercut exec --seccomp -- sh -c 'sudo true && "$1"' sh "$probe" >"$work/root.out" 2>&1 ||
 	{
 		cat "$work/root.out" >&2
-		fail "sudo -E pit undercut exec --seccomp did not exit with 0"
+		fail "sudo pit undercut exec --seccomp did not exit with 0"
 	}
 cat "$work/root.out"
 need "applied: seccomp filter, $arch, root" "$work/root.out"
