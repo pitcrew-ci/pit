@@ -349,7 +349,9 @@ or `aarch64`. The last word is the mode.
   root.` (bench run 47412630087).
 - Mode `root`. When pit runs as root, the filter needs no `NO_NEW_PRIVS`, and
   `sudo` works in the tree. Run
-  `sudo -E pit undercut exec --seccomp -- COMMAND` to get this mode. When a
+  `sudo --preserve-env=PIT_DIR,PIT_NOSYNC_LIB,PIT_SECCOMP,PIT_SECCOMP_PROFILE,NOSYNC_MODE,NOSYNC_DIR,NOSYNC_INHERIT,LD_PRELOAD pit undercut exec --seccomp -- COMMAND`
+  to get this mode. Do not use `sudo -E`: sudo-rs (ubuntu-26.04) ignores it.
+  When a
   parent set `NO_NEW_PRIVS` before, the mode is `no_new_privs` also for root.
 - When the kernel refuses the filter, pit starts the command without it.
   Then pit prints `skipped: seccomp: the kernel refused the filter: ERROR`.
