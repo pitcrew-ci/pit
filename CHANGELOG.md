@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.5
 
 ### Features
 
@@ -8,8 +8,19 @@
   postgres preset in the formats `services`, `compose`, `env` and
   `docker-args`. The default stays `postgres`, so the output does not change
   without the option. Before, a user who layered the compose output over a
-  compose file lost the own password. The other presets have no password
+  compose file lost the password of that file. The other presets have no password
   variable: for them, `--password` is an error.
+
+### Fixes
+
+- Docs and help of `pit undercut exec --seccomp` in root mode: use
+  `sudo --preserve-env=LIST`. On Ubuntu 26.04, `sudo` is sudo-rs, and sudo-rs
+  ignores `sudo -E`, so the pit variables did not get to the command.
+
+### Build
+
+- CI and release use the latest actions, GoReleaser v2.20.5, and the
+  runners `ubuntu-26.04` and `macos-26`.
 
 ## 0.4.4
 
