@@ -531,6 +531,16 @@ only. In bench run 47308322077 on `ubuntu-24.04-arm`, the socket form gave a
 refused first query after "healthy" in 56 of 60 starts. The TCP form gave 0 of 60.
 `--db-user` sets the postgres user of the command and `POSTGRES_USER`.
 
+#### Password
+
+The postgres preset sets `POSTGRES_PASSWORD=postgres`. Use `--password VALUE`
+to set another value in the `docker-args`, `compose`, `env` and `services`
+formats. This is useful when you layer the output over a compose file that
+has its own password. Only postgres has a password variable. The mysql and
+mariadb presets allow an empty password, and the elasticsearch and opensearch
+presets turn security off. For these presets, and for an empty value, `--password` is
+an error.
+
 Six presets also get a start period and a start interval. In the start
 period, Docker runs the command each start interval, and a failure does not
 count as a retry.

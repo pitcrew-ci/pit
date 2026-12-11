@@ -375,6 +375,43 @@ func TestGaragePresetHealthFlags(t *testing.T) {
 	}
 }
 
+func TestGaragePresetPassword(t *testing.T) {
+	for _, f := range []string{"docker-args", "compose", "env", "services"} {
+		def, _ := garagePreset(t, "postgres", "--format", f)
+		if !strings.Contains(def, "postgres") {
+			t.Fatalf("%s default: %q", f, def)
+		}
+		out, errs := garagePreset(t, "postgres", "--format", f, "--password", "gorm")
+		if !strings.Contains(out, "POSTGRES_PASSWORD=gorm") && !strings.Contains(out, "POSTGRES_PASSWORD: gorm") {
+			t.Fatalf("%s: %q", f, out)
+		}
+		if strings.Contains(out, "POSTGRES_PASSWORD=postgres") || strings.Contains(out, "POSTGRES_PASSWORD: postgres") || strings.Contains(errs, "no effect") {
+			t.Fatalf("%s: %q %q", f, out, errs)
+		}
+	}
+	_, errs := garagePreset(t, "postgres", "--format", "args", "--password", "gorm")
+	if !strings.Contains(errs, "--password has no effect in the args format") {
+		t.Fatal(errs)
+	}
+}
+
+func TestGaragePresetPasswordErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"mysql", "--password", "x"},
+		{"redis", "--format", "args", "--password", "x"},
+		{"postgres", "--password", ""},
+		{"postgres", "--password", "a\nb"},
+	} {
+		root := NewRoot("test")
+		root.SetArgs(append([]string{"garage", "preset"}, args...))
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		if err := root.Execute(); err == nil {
+			t.Fatalf("%v: want an error", args)
+		}
+	}
+}
+
 func TestGaragePresetNoStartInterval(t *testing.T) {
 	out, errs := garagePreset(t, "postgres", "--format", "services", "--no-start-interval")
 	if strings.Contains(out, "start-interval") || errs != "" && strings.Contains(errs, "no effect") {

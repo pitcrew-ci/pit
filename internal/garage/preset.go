@@ -100,6 +100,9 @@ type FormatOptions struct {
 	// NoStartInterval leaves out the start period and the start interval
 	// (for Docker before 25).
 	NoStartInterval bool
+	// Password is the value of POSTGRES_PASSWORD; empty means postgres.
+	// A preset with no password variable refuses a password.
+	Password string
 }
 
 // HealthCmd returns the health command of a preset. For postgres, a
@@ -122,12 +125,34 @@ func checkUser(u string) (string, error) {
 	return u, nil
 }
 
+// checkPassword returns an error when the preset has no password variable
+// or when the password has a control character. Only postgres sets a
+// password (POSTGRES_PASSWORD). An empty password is the default.
+func checkPassword(p Preset, pw string) error {
+	if pw == "" {
+		return nil
+	}
+	if p.Name != "postgres" {
+		return fmt.Errorf("preset %q has no password variable; --password applies to postgres only", p.Name)
+	}
+	for _, r := range pw {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid password: a control character or a line break is not allowed")
+		}
+	}
+	return nil
+}
+
 // startEnv returns the env of the container. A postgres user other than
-// postgres adds POSTGRES_USER.
-func startEnv(p Preset, user string) map[string]string {
+// postgres adds POSTGRES_USER. A non-empty password replaces
+// POSTGRES_PASSWORD.
+func startEnv(p Preset, user, password string) map[string]string {
 	env := map[string]string{}
 	for k, v := range p.Env {
 		env[k] = v
+	}
+	if p.Name == "postgres" && password != "" {
+		env["POSTGRES_PASSWORD"] = password
 	}
 	if p.Name == "postgres" && user != "postgres" {
 		env["POSTGRES_USER"] = user
@@ -225,7 +250,10 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	env := startEnv(p, user)
+	if err := checkPassword(p, o.Password); err != nil {
+		return "", err
+	}
+	env := startEnv(p, user, o.Password)
 	switch format {
 	case "args":
 		parts := make([]string, 0, len(p.Args))
@@ -310,7 +338,7 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 		sb.Write(data)
 		return sb.String(), nil
 	case "services":
-		return Services(p, ServicesOptions{DBUser: o.DBUser, NoStartInterval: o.NoStartInterval})
+		return Services(p, ServicesOptions{DBUser: o.DBUser, NoStartInterval: o.NoStartInterval, Password: o.Password})
 	}
 	return "", fmt.Errorf("unknown format %q (use docker-args, compose, env, services, args, conf or brew)", format)
 }
