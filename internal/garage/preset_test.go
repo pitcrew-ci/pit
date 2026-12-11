@@ -502,3 +502,40 @@ func TestEnvFormatDBUser(t *testing.T) {
 		t.Fatalf("POSTGRES_USER without --db-user: %s", out)
 	}
 }
+
+func TestPostgresPassword(t *testing.T) {
+	p, _ := Get("postgres", "17")
+	for _, f := range []string{"docker-args", "compose", "env", "services"} {
+		def, err := FormatWith(p, f, FormatOptions{})
+		if err != nil || !strings.Contains(def, "postgres") {
+			t.Fatalf("%s default: %v %q", f, err, def)
+		}
+		same, _ := FormatWith(p, f, FormatOptions{Password: "postgres"})
+		if same != def {
+			t.Fatalf("%s: explicit default differs", f)
+		}
+		out, err := FormatWith(p, f, FormatOptions{Password: "gorm"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "gorm") || strings.Contains(out, "PASSWORD=postgres") || strings.Contains(out, "PASSWORD: postgres") {
+			t.Fatalf("%s: %q", f, out)
+		}
+	}
+}
+
+func TestPasswordErrors(t *testing.T) {
+	for _, n := range []string{"mysql", "mariadb", "redis", "opensearch"} {
+		p, _ := Get(n, "")
+		if _, err := FormatWith(p, "env", FormatOptions{Password: "x"}); err == nil {
+			t.Fatalf("%s: want an error", n)
+		}
+		if _, err := Services(p, ServicesOptions{Password: "x"}); err == nil {
+			t.Fatalf("%s services: want an error", n)
+		}
+	}
+	p, _ := Get("postgres", "")
+	if _, err := FormatWith(p, "env", FormatOptions{Password: "a\nb"}); err == nil {
+		t.Fatal("want an error for a line break")
+	}
+}

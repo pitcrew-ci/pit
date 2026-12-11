@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- `pit garage preset --password VALUE`: sets `POSTGRES_PASSWORD` of the
+  postgres preset in the formats `services`, `compose`, `env` and
+  `docker-args`. The default stays `postgres`, so the output does not change
+  without the option. Before, a user who layered the compose output over a
+  compose file lost the own password. The other presets have no password
+  variable: for them, `--password` is an error.
+
 ## 0.4.4
 
 ### Features

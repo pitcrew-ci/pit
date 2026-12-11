@@ -27,6 +27,7 @@ type ServicesOptions struct {
 	HostPort  int    // host port; 0 means the port of the container
 	NoPorts   bool   // leave out ports
 	DBUser    string // PostgreSQL user; empty means postgres
+	Password  string // POSTGRES_PASSWORD; empty means postgres
 	// NoCommand leaves out the command key. GitHub Enterprise Server has
 	// no command key (to check). Then the server flags need pit garage apply.
 	NoCommand bool
@@ -148,7 +149,10 @@ func Services(p Preset, o ServicesOptions) (string, error) {
 			sb.WriteString("# pit garage apply does not support " + p.Name + ". Use the docker-args or compose format.\n")
 		}
 	}
-	env := startEnv(p, user)
+	if err := checkPassword(p, o.Password); err != nil {
+		return "", err
+	}
+	env := startEnv(p, user, o.Password)
 	img, err := scalar(p.Image)
 	if err != nil {
 		return "", err
