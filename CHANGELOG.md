@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.6
+
+### Features
+
+- `pit garage start postgres:19`: starts a PostgreSQL container with the
+  garage preset in the background, so the image pull and the server start run
+  during the next steps. `--wait` waits until the database is healthy, and
+  `--stop` removes the container. In bench run 53166880408 (PostgreSQL 19,
+  `ubuntu-26.04`) the median job time was 45 % (x64) and 48 % (arm) shorter
+  than with a default `services:` entry. Only `postgres` is supported, because MySQL
+  showed no clear gain over a start in a later step.
+
 ## 0.4.5
 
 ### Features

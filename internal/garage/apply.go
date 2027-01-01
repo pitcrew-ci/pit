@@ -40,6 +40,12 @@ func (OSRunner) Docker(ctx context.Context, args ...string) (string, error) {
 	return out.String(), nil
 }
 
+// Logs returns the last 20 log lines of a container, from both streams.
+func (OSRunner) Logs(ctx context.Context, id string) string {
+	out, _ := exec.CommandContext(ctx, "docker", "logs", "--tail", "20", id).CombinedOutput()
+	return string(out)
+}
+
 // ApplyOptions are the settings of one apply run.
 type ApplyOptions struct {
 	Container string        // name or ID; empty means find by label or image

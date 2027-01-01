@@ -488,3 +488,15 @@ jobs:
         run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" prepull-start
       - name: Check the prepull in a later step
         run: PIT_E2E_WORK="$RUNNER_TEMP/v040-e2e" bash scripts/v040-e2e.sh "$RUNNER_TEMP/pit" "$GITHUB_WORKSPACE" prepull-wait
+      # The start process must stay alive after its step ends, as the prepull.
+      - name: Start PostgreSQL in the background
+        run: |
+          docker rmi -f postgres:19 >/dev/null 2>&1 || true
+          "$RUNNER_TEMP/pit" garage start postgres:19 --password "it's x"
+      - name: Wait for PostgreSQL in a later step
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pit" garage start --wait
+          test "$(docker exec -e PGPASSWORD="it's x" pit-postgres psql -h 127.0.0.1 -U postgres -Atc 'show fsync')" = off
+          "$RUNNER_TEMP/pit" garage start --stop
+          test -z "$(docker ps -aq --filter name=pit-postgres)"
