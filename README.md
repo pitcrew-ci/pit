@@ -477,6 +477,34 @@ refuses the health start interval of `pit garage preset`: use `--no-start-interv
 On macOS there are also `spotlight_on`, `memory_pressure`, `rosetta`, `sip_off`
 and `no_docker`.
 
+### pit garage start
+
+Starts a PostgreSQL container with the garage preset in the background.
+
+```sh
+pit garage start postgres:19   # first step: returns at once
+npm ci                         # the image pull and the server start run during this step
+pit garage start --wait        # before the tests: waits until the database is healthy
+npm test                       # postgres://postgres:postgres@localhost:5432/postgres
+```
+
+- `--wait` is necessary. It exits with 1 and prints the reason and the last
+  log lines when the database does not start or is not healthy in time
+  (`--timeout`, default 5 minutes).
+- `--db-user`, `--password` and `--host-port` change the defaults. A second
+  database needs `--name` and `--host-port`.
+- The image can have a digest: `postgres:19@sha256:...`.
+- `pit garage start --stop` removes the containers that this command started.
+  Use it at the end of a job on a self-hosted runner. A GitHub-hosted runner
+  does not need it.
+- Only `postgres` is supported. Bench run 51311157344 (n = 12 for each case,
+  `ubuntu-26.04`, x64 and arm) compared a prototype of this command with a
+  start in a later step. The job time of PostgreSQL 19 was 3.3 s [-1.1, 7.0] shorter on x64 and
+  5.5 s [2.5, 10.6] shorter on arm. MySQL 9.7 showed no clear gain on x64 and
+  was 1.6 s [0.3, 3.5] slower on arm. For MySQL, use the
+  [recipe](https://pitcrew-ci.dev/recipes/service-containers-in-step/).
+- For CI only. The data is not durable.
+
 ### pit garage
 
 Prints CI-only settings for databases and services.
@@ -487,6 +515,7 @@ pit garage preset postgres --version 17 --format docker-args
 pit garage preset postgres --version 17 --format services
 pit garage apply postgres
 pit garage prepull postgres:17 redis:8
+pit garage start postgres:19
 ```
 
 Formats: `docker-args`, `compose`, `env`, `services`, `args`, `conf`,

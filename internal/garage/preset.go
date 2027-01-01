@@ -276,21 +276,9 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 	case "brew":
 		return formatBrew(p)
 	case "docker-args":
-		var parts []string
-		for _, t := range TmpfsDirs(p) {
-			parts = append(parts, "--tmpfs", quote(t))
-		}
-		for _, k := range sortedKeys(env) {
-			parts = append(parts, "-e", quote(k+"="+env[k]))
-		}
-		if o.Health && p.Health.Cmd != "" {
-			for _, w := range healthOptions(p, user, o.NoStartInterval) {
-				parts = append(parts, quote(w))
-			}
-		}
-		parts = append(parts, quote(p.Image))
-		for _, a := range p.Args {
-			parts = append(parts, quote(a))
+		parts := dockerWords(p, user, env, o)
+		for i, w := range parts {
+			parts[i] = quote(w)
 		}
 		return strings.Join(parts, " ") + "\n", nil
 	case "env":
@@ -341,6 +329,23 @@ func FormatWith(p Preset, format string, o FormatOptions) (string, error) {
 		return Services(p, ServicesOptions{DBUser: o.DBUser, NoStartInterval: o.NoStartInterval, Password: o.Password})
 	}
 	return "", fmt.Errorf("unknown format %q (use docker-args, compose, env, services, args, conf or brew)", format)
+}
+
+// dockerWords returns the words after "docker run" of a preset: the options,
+// the image and the server flags. The words have no shell quotes.
+func dockerWords(p Preset, user string, env map[string]string, o FormatOptions) []string {
+	var words []string
+	for _, t := range TmpfsDirs(p) {
+		words = append(words, "--tmpfs", t)
+	}
+	for _, k := range sortedKeys(env) {
+		words = append(words, "-e", k+"="+env[k])
+	}
+	if o.Health && p.Health.Cmd != "" {
+		words = append(words, healthOptions(p, user, o.NoStartInterval)...)
+	}
+	words = append(words, p.Image)
+	return append(words, p.Args...)
 }
 
 // formatBrew renders the shell script of the brew format. The script
