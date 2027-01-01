@@ -497,10 +497,13 @@ npm test                       # postgres://postgres:postgres@localhost:5432/pos
 - `pit garage start --stop` removes the containers that this command started.
   Use it at the end of a job on a self-hosted runner. A GitHub-hosted runner
   does not need it.
-- Only `postgres` is supported. Bench run 51311157344 (n = 12 for each case,
-  `ubuntu-26.04`, x64 and arm) compared a prototype of this command with a
-  start in a later step. The job time of PostgreSQL 19 was 3.3 s [-1.1, 7.0] shorter on x64 and
-  5.5 s [2.5, 10.6] shorter on arm. MySQL 9.7 showed no clear gain on x64 and
+- Bench run 53166880408 (PostgreSQL 19, `ubuntu-26.04`, n = 12 for each case):
+  the median job time was 45 % shorter on x64 and 48 % shorter on arm than
+  with a default `services:` entry. Against `docker run` with the same preset
+  in a later step, the job was 2.5 s [1.2, 3.4] shorter on arm. On x64 the
+  difference is not proven: 2.6 s [-4.1, 6.1] shorter.
+- Only `postgres` is supported. In bench run 51311157344, a prototype with
+  MySQL 9.7 showed no clear gain on x64 over a start in a later step, and
   was 1.6 s [0.3, 3.5] slower on arm. For MySQL, use the
   [recipe](https://pitcrew-ci.dev/recipes/service-containers-in-step/).
 - For CI only. The data is not durable.
